@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import Integer, cast, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.models import (
@@ -657,6 +657,10 @@ def get_address_assignees(
     get_address_or_404(address_id, db, user)
     assignees = (
         db.query(AddressAssigneeModel)
+        .options(
+            joinedload(AddressAssigneeModel.user),
+            joinedload(AddressAssigneeModel.created_by),
+        )
         .filter(AddressAssigneeModel.address_id == address_id)
         .order_by(AddressAssigneeModel.created_at)
         .all()
@@ -770,8 +774,10 @@ def get_address_documents(
     """Получить документы объекта"""
     get_address_or_404(address_id, db, user)
 
-    query = db.query(AddressDocumentModel).filter(
-        AddressDocumentModel.address_id == address_id
+    query = (
+        db.query(AddressDocumentModel)
+        .options(joinedload(AddressDocumentModel.created_by))
+        .filter(AddressDocumentModel.address_id == address_id)
     )
 
     if doc_type:
@@ -819,17 +825,24 @@ def upload_address_document(
     """Загрузить документ на объект"""
     get_address_or_404(address_id, db, user)
 
+    from app.utils.uploads import (
+        MAX_DOCUMENT_BYTES,
+        read_bounded,
+        validate_document_upload,
+    )
+
+    content = read_bounded(file, MAX_DOCUMENT_BYTES, label="Документ")
+    file_ext, safe_mime = validate_document_upload(file.filename, content)
+
     # Создаём директорию для адреса
     address_dir = os.path.join(DOCUMENTS_DIR, str(address_id))
     os.makedirs(address_dir, exist_ok=True)
 
     # Генерируем уникальное имя файла
-    file_ext = os.path.splitext(file.filename)[1] if file.filename else ""
     unique_filename = f"{uuid.uuid4()}{file_ext}"
     file_path = os.path.join(address_dir, unique_filename)
 
     # Сохраняем файл
-    content = file.file.read()
     with open(file_path, "wb") as f:
         f.write(content)
 
@@ -858,7 +871,7 @@ def upload_address_document(
         doc_type=doc_type,
         file_path=f"/uploads/address_documents/{address_id}/{unique_filename}",
         file_size=len(content),
-        mime_type=file.content_type or "application/octet-stream",
+        mime_type=safe_mime,
         valid_from=parsed_valid_from,
         valid_until=parsed_valid_until,
         notes=notes,
@@ -915,10 +928,12 @@ def download_address_document(
     if not document:
         raise HTTPException(status_code=404, detail="Документ не найден")
 
+    from app.utils.uploads import is_within_directory
+
     # Формируем путь к файлу с защитой от path traversal
     file_path = os.path.join(settings.BASE_DIR, document.file_path.lstrip("/"))
     resolved = os.path.realpath(file_path)
-    if not resolved.startswith(os.path.realpath(DOCUMENTS_DIR)):
+    if not is_within_directory(DOCUMENTS_DIR, resolved):
         raise HTTPException(status_code=400, detail="Недопустимый путь к файлу")
 
     if not os.path.exists(resolved):
@@ -948,12 +963,12 @@ def delete_address_document(
     if not document:
         raise HTTPException(status_code=404, detail="Документ не найден")
 
+    from app.utils.uploads import is_within_directory
+
     # Удаляем файл с защитой от path traversal
     file_path = os.path.join(settings.BASE_DIR, document.file_path.lstrip("/"))
     resolved = os.path.realpath(file_path)
-    if resolved.startswith(os.path.realpath(DOCUMENTS_DIR)) and os.path.exists(
-        resolved
-    ):
+    if is_within_directory(DOCUMENTS_DIR, resolved) and os.path.exists(resolved):
         os.remove(resolved)
 
     document_name = document.name

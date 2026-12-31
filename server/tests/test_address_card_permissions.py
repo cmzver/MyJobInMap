@@ -72,7 +72,7 @@ def _write_requests(ids: dict) -> list[tuple[str, str, dict]]:
         ),
         ("PATCH", f"/api/addresses/{a}/equipment/{ids['equipment']}", {"name": "Y"}),
         ("DELETE", f"/api/addresses/{a}/equipment/{ids['equipment']}", {}),
-        ("POST", f"/api/addresses/{a}/panels", {"ip": "10.0.0.6", "port": 8080}),
+        ("POST", f"/api/addresses/{a}/panels", {"ip": "10.80.0.6", "port": 8080}),
         ("PATCH", f"/api/addresses/{a}/panels/{ids['panel']}", {"port": 81}),
         ("DELETE", f"/api/addresses/{a}/panels/{ids['panel']}", {}),
         ("POST", f"/api/addresses/{a}/contacts", {"name": "Пётр"}),

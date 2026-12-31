@@ -350,7 +350,7 @@ class NotificationService:
         query = self.db.query(SupportTicketModel)
         if not is_superadmin_user(current_user):
             query = query.filter(SupportTicketModel.created_by_id == current_user.id)
-        return query.all()
+        return query.order_by(SupportTicketModel.id.desc()).limit(500).all()
 
     def _accessible_task_or_404(
         self, current_user: UserModel, task_id: int
@@ -396,7 +396,14 @@ class NotificationService:
         notifications = (
             query.order_by(NotificationModel.created_at.desc()).limit(100).all()
         )
-        support_tickets = self._accessible_support_tickets(current_user)
+        needs_ticket_lookup = any(
+            n.type == "support" and n.support_ticket_id is None for n in notifications
+        )
+        support_tickets = (
+            self._accessible_support_tickets(current_user)
+            if needs_ticket_lookup
+            else []
+        )
         return [
             self._serialize(notification, support_tickets)
             for notification in notifications
@@ -526,18 +533,25 @@ class NotificationService:
             organization_id=admin.organization_id,
         )
 
-        # 2. WebSocket path — create persistent notification for each user
-        ws_sent = 0
+        # 2. WebSocket path — единый commit вместо N отдельных транзакций
+        created: List[NotificationModel] = []
         for uid in target_user_ids:
-            create_notification(
-                db=self.db,
-                user_id=uid,
-                title=request.title,
-                message=request.body,
-                notification_type=request.notification_type or "general",
-                task_id=request.task_id,
+            created.append(
+                create_notification(
+                    db=self.db,
+                    user_id=uid,
+                    title=request.title,
+                    message=request.body,
+                    notification_type=request.notification_type or "general",
+                    task_id=request.task_id,
+                    commit=False,
+                    broadcast=False,
+                )
             )
-            ws_sent += 1
+        self.db.commit()
+        for notif in created:
+            broadcast_created_notification(notif)
+        ws_sent = len(created)
 
         return {
             "success": True,
@@ -558,22 +572,29 @@ class NotificationService:
             organization_id=admin.organization_id,
         )
 
-        # 2. WebSocket path — all active users in org
+        # 2. WebSocket path — all active users in org (единый commit)
         q = self.db.query(UserModel).filter(UserModel.is_active == True)  # noqa: E712
         if admin.organization_id is not None:
             q = q.filter(UserModel.organization_id == admin.organization_id)
         users = q.all()
 
-        ws_sent = 0
+        created: List[NotificationModel] = []
         for user in users:
-            create_notification(
-                db=self.db,
-                user_id=user.id,
-                title=title,
-                message=body,
-                notification_type="general",
+            created.append(
+                create_notification(
+                    db=self.db,
+                    user_id=user.id,
+                    title=title,
+                    message=body,
+                    notification_type="general",
+                    commit=False,
+                    broadcast=False,
+                )
             )
-            ws_sent += 1
+        self.db.commit()
+        for notif in created:
+            broadcast_created_notification(notif)
+        ws_sent = len(created)
 
         return {
             "success": True,

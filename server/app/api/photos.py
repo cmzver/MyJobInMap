@@ -44,13 +44,16 @@ def upload_task_photo(
     if cached is not None:
         return cached
 
+    from app.utils.uploads import MAX_PHOTO_BYTES, read_bounded
+
+    content = read_bounded(file, MAX_PHOTO_BYTES, label="Фото")
     try:
         return service.upload(
             task=access.task,
             current_user=access.user,
             photo_type=photo_type,
             filename=file.filename,
-            content=file.file.read(),
+            content=content,
             # Ответ для ключа коммитится вместе с фото: параллельный повтор
             # упрётся в уникальность ключа и откатит свою копию
             stage_response=lambda response: stage_response(

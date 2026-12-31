@@ -42,14 +42,21 @@ class WireGuardManager:
     def enabled(self) -> bool:
         return settings.BEWARD_WG_ENABLED
 
-    async def _run(self, *args: str) -> None:
-        """Выполнить команду, бросить WireGuardError при ненулевом коде."""
+    async def _run(self, *args: str, timeout: float = 15.0) -> None:
+        """Выполнить команду с таймаутом, бросить WireGuardError при ошибке."""
         proc = await asyncio.create_subprocess_exec(
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        _, stderr = await proc.communicate()
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            proc.kill()
+            await proc.communicate()
+            raise WireGuardError(
+                f"{' '.join(args)} превысил таймаут ({timeout:.0f} с)"
+            ) from exc
         if proc.returncode != 0:
             msg = stderr.decode(errors="replace").strip()
             raise WireGuardError(f"{' '.join(args)} -> {proc.returncode}: {msg}")

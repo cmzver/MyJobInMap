@@ -94,7 +94,7 @@ class InterfaceSettingsResponse(BaseModel):
 
 
 class LoginBrandingResponse(BaseModel):
-    """��������� ��������� ��������� � ����� ��������� ��� ������ �����."""
+    """Публичные настройки брендинга и контактов поддержки для экрана входа."""
 
     appName: str
     productLabel: str
@@ -134,16 +134,18 @@ def _build_login_branding_response(db: Session) -> LoginBrandingResponse:
             or "Field Service Platform"
         ).strip(),
         headline=str(
-            get_setting(db, "login_headline", "���������� ���� � ������� ������������")
-            or "���������� ���� � ������� ������������"
+            get_setting(
+                db, "login_headline", "Управление сетью и выездным обслуживанием"
+            )
+            or "Управление сетью и выездным обслуживанием"
         ).strip(),
         description=str(
             get_setting(
                 db,
                 "login_description",
-                "������ ����������� ��� ���������������, ����������� � ������������ � tenant-��������� �� ������������.",
+                "Единое пространство для администраторов, диспетчеров и исполнителей с tenant-изоляцией по организациям.",
             )
-            or "������ ����������� ��� ���������������, ����������� � ������������ � tenant-��������� �� ������������."
+            or "Единое пространство для администраторов, диспетчеров и исполнителей с tenant-изоляцией по организациям."
         ).strip(),
         organizationName=_clean_optional_string(
             get_setting(db, "login_organization_name", None)
@@ -151,8 +153,8 @@ def _build_login_branding_response(db: Session) -> LoginBrandingResponse:
         supportEmail=_clean_optional_string(get_setting(db, "support_email", None)),
         supportPhone=_clean_optional_string(get_setting(db, "support_phone", None)),
         supportHours=str(
-            get_setting(db, "support_hours", "��-��, 09:00-18:00")
-            or "��-��, 09:00-18:00"
+            get_setting(db, "support_hours", "Пн-Пт, 09:00-18:00")
+            or "Пн-Пт, 09:00-18:00"
         ).strip(),
     )
 
@@ -181,7 +183,7 @@ def get_interface_settings(
 
 @public_router.get("/login-branding", response_model=LoginBrandingResponse)
 def get_login_branding_settings(db: Session = Depends(get_db)):
-    """�������� ��������� ��������� ��������� � ����� ��������� ��� �������� �����."""
+    """Получить публичные настройки брендинга и контактов поддержки для страницы входа."""
     return _build_login_branding_response(db)
 
 

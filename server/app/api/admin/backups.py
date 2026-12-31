@@ -113,7 +113,7 @@ def delete_backup(
 
 
 @router.post("/backups/{filename}/restore")
-async def restore_backup(
+def restore_backup(
     filename: str,
     admin: UserModel = Depends(get_current_superadmin),
     service: BackupService = Depends(get_backup_service),

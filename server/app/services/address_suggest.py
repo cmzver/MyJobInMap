@@ -95,6 +95,13 @@ def _request(body: Dict[str, Any]) -> List[Dict[str, Any]]:
     cached = _cache_get(key)
     if cached is not None:
         return cached
+
+    from app.utils.circuit_breaker import get_circuit_breaker
+
+    cb = get_circuit_breaker("dadata", failure_threshold=5, recovery_timeout=60.0)
+    if not cb.allow_request():
+        return []
+
     try:
         response = _http_post(
             DADATA_SUGGEST_URL,
@@ -107,7 +114,9 @@ def _request(body: Dict[str, Any]) -> List[Dict[str, Any]]:
         )
         response.raise_for_status()
         suggestions = response.json().get("suggestions") or []
+        cb.record_success()
     except (httpx.HTTPError, ValueError) as exc:
+        cb.record_failure()
         # Ключ в сообщение не попадает: он только в заголовке запроса
         logger.warning("DaData: подсказки недоступны (%s)", type(exc).__name__)
         return []

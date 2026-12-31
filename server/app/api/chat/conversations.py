@@ -190,22 +190,23 @@ def upload_conversation_avatar(
         raise HTTPException(
             status_code=403, detail="Недостаточно прав для изменения аватара"
         )
+    from app.utils.uploads import (
+        MAX_AVATAR_BYTES,
+        read_bounded,
+        validate_image_magic,
+    )
+
     if not avatar.content_type or not avatar.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Разрешены только изображения")
 
-    content = avatar.file.read()
-    if len(content) == 0:
-        raise HTTPException(status_code=400, detail="Файл пустой")
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(
-            status_code=400, detail="Размер файла не должен превышать 5 МБ"
-        )
+    content = read_bounded(avatar, MAX_AVATAR_BYTES, status_code=400, label="Аватар")
 
     extension = Path(avatar.filename or "avatar").suffix.lower()
     if extension not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
         raise HTTPException(
             status_code=400, detail="Поддерживаются JPG, PNG, WEBP и GIF"
         )
+    validate_image_magic(content, extension)
 
     avatar_dir = settings.UPLOADS_DIR / "chat_avatars" / str(conv_id)
     avatar_dir.mkdir(parents=True, exist_ok=True)

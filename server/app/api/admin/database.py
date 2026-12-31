@@ -7,6 +7,7 @@ Admin Database Tools API
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.config import settings
 from app.models import UserModel
 from app.services import get_current_superadmin
 from app.services.database_service import (
@@ -18,12 +19,21 @@ from app.services.database_service import (
 router = APIRouter(prefix="/api/admin", tags=["Admin - Backups & DB"])
 
 
+def _guard_dangerous_db_action() -> None:
+    if settings.is_production and not settings.ALLOW_DANGEROUS_DB_ADMIN_IN_PROD:
+        raise HTTPException(
+            status_code=403,
+            detail="Опасная операция с БД отключена в production",
+        )
+
+
 @router.post("/db/seed")
 def seed_database(
     admin: UserModel = Depends(get_current_superadmin),
     service: DatabaseService = Depends(get_database_service),
 ):
-    """Добавить тестовые данные в БД."""
+    """Добавить тестовые данные в БД (отключено в production)."""
+    _guard_dangerous_db_action()
     try:
         return service.seed()
     except DatabaseServiceError as exc:
@@ -68,7 +78,8 @@ def delete_all_tasks(
     admin: UserModel = Depends(get_current_superadmin),
     service: DatabaseService = Depends(get_database_service),
 ):
-    """Удалить все заявки (вместе с комментариями и фото)."""
+    """Удалить все заявки (отключено в production)."""
+    _guard_dangerous_db_action()
     try:
         return service.delete_all_tasks()
     except DatabaseServiceError as exc:

@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 
 @router.patch("/tasks/{task_id}", response_model=TaskResponse)
-async def admin_update_task(
+def admin_update_task(
     task_id: int,
     task_data: TaskUpdate,
     admin: UserModel = Depends(get_current_admin),

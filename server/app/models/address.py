@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 
 class SystemType(str, Enum):
-    """���� ������ �� ������������"""
+    """Типы систем на объекте."""
 
     VIDEO_SURVEILLANCE = "video_surveillance"  # Видеонаблюдение
     INTERCOM = "intercom"  # Домофония
@@ -52,7 +52,7 @@ class SystemType(str, Enum):
 
 
 class SystemStatus(str, Enum):
-    """������� ������"""
+    """Статусы систем."""
 
     ACTIVE = "active"  # Активна
     MAINTENANCE = "maintenance"  # На ремонте/профилактике
@@ -60,7 +60,7 @@ class SystemStatus(str, Enum):
 
 
 class EquipmentType(str, Enum):
-    """���� ������������"""
+    """Типы оборудования."""
 
     CAMERA = "camera"  # Камера
     DVR = "dvr"  # Видеорегистратор
@@ -77,7 +77,7 @@ class EquipmentType(str, Enum):
 
 
 class EquipmentStatus(str, Enum):
-    """������� ������������"""
+    """Статусы оборудования."""
 
     WORKING = "working"  # Работает
     FAULTY = "faulty"  # Неисправно
@@ -85,7 +85,7 @@ class EquipmentStatus(str, Enum):
 
 
 class DocumentType(str, Enum):
-    """���� ����������"""
+    """Типы документов."""
 
     CONTRACT = "contract"  # Договор
     ESTIMATE = "estimate"  # Смета
@@ -96,7 +96,7 @@ class DocumentType(str, Enum):
 
 
 class ContactType(str, Enum):
-    """���� ���������"""
+    """Типы контактов."""
 
     CHAIRMAN = "chairman"  # Председатель
     ELDER = "elder"  # Старший по дому
@@ -106,7 +106,7 @@ class ContactType(str, Enum):
 
 
 class AddressHistoryEventType(str, Enum):
-    """���� ������� � ������� �������"""
+    """Типы событий в истории объекта."""
 
     CREATED = "created"
     UPDATED = "updated"

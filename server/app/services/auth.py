@@ -249,6 +249,27 @@ def revoke_user_refresh_sessions(db: Session, user_id: int) -> None:
     )
 
 
+def revoke_refresh_session_by_token(db: Session, token: str) -> bool:
+    """Погасить семейство refresh-сессии по предъявленному refresh-токену."""
+    payload = verify_refresh_token(token)
+    if payload is None:
+        return False
+    jti = payload.get("jti")
+    family_id = payload.get("family_id")
+    if not isinstance(jti, str) or not isinstance(family_id, str):
+        return False
+    session = db.get(RefreshSessionModel, jti)
+    if session is None or session.token_hash != _token_hash(token):
+        return False
+    now = datetime.now(timezone.utc)
+    db.query(RefreshSessionModel).filter(
+        RefreshSessionModel.family_id == family_id,
+        RefreshSessionModel.revoked_at.is_(None),
+    ).update({RefreshSessionModel.revoked_at: now}, synchronize_session=False)
+    db.commit()
+    return True
+
+
 def verify_refresh_token(token: str) -> Optional[dict]:
     """Проверка refresh токена. Возвращает payload или None."""
     try:
@@ -262,15 +283,21 @@ def verify_refresh_token(token: str) -> Optional[dict]:
         return None
 
 
+# Заглушка для защиты от timing-перебора логинов: время проверки несуществующего
+# пользователя должно быть сопоставимо с реальной bcrypt-проверкой.
+_DUMMY_PASSWORD_HASH = bcrypt.hashpw(
+    b"timing-guard-placeholder", bcrypt.gensalt()
+).decode()
+
+
 def authenticate_user(db: Session, username: str, password: str) -> Optional[UserModel]:
     """Аутентификация пользователя"""
     user = db.query(UserModel).filter(UserModel.username == username).first()
     password_hash = getattr(user, "password_hash", None)
-    if (
-        not user
-        or password_hash is None
-        or not verify_password(password, password_hash)
-    ):
+    if not user or password_hash is None:
+        verify_password(password, _DUMMY_PASSWORD_HASH)
+        return None
+    if not verify_password(password, password_hash):
         return None
     if not getattr(user, "is_active", False):
         return None

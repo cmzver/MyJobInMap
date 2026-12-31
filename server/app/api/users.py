@@ -7,9 +7,9 @@ Read-only эндпоинты пользователей для всех ауте
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -37,17 +37,23 @@ class UserStatsResponse(BaseModel):
 
 @router.get("", response_model=List[UserResponse])
 def get_users(
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user_required),
 ):
-    """Получить список пользователей (для назначения исполнителей)"""
+    """Получить список пользователей (для назначения исполнителей, с опциональной пагинацией)."""
     tenant = TenantFilter(current_user)
-    users = (
+    query = (
         tenant.apply(db.query(UserModel), UserModel)
         .filter(UserModel.is_active == True)
-        .all()
+        .order_by(UserModel.id)
     )
-    return user_list_to_responses(users)
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    return user_list_to_responses(query.all())
 
 
 @router.get("/me/stats", response_model=UserStatsResponse)

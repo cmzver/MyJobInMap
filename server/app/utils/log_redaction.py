@@ -15,15 +15,21 @@ _SECRET_QUERY = re.compile(
     re.IGNORECASE,
 )
 
+_SECRET_KV = re.compile(
+    r"(?P<key>(?:PGPASSWORD|['\"]?password['\"]?\s*[:=]\s*['\"]?))[^'\",\s}]+",
+    re.IGNORECASE,
+)
+
 MASK = "***"
 
 # uvicorn.error пишет строки WebSocket ("WebSocket /ws?token=…" [accepted]),
-# uvicorn.access — обычные HTTP-запросы.
-UVICORN_LOGGERS = ("uvicorn.access", "uvicorn.error")
+# uvicorn.access — обычные HTTP-запросы; "" — корневой логгер приложения.
+UVICORN_LOGGERS = ("", "uvicorn.access", "uvicorn.error")
 
 
 def redact(text: str) -> str:
-    return _SECRET_QUERY.sub(lambda m: m.group("key") + MASK, text)
+    masked = _SECRET_QUERY.sub(lambda m: m.group("key") + MASK, text)
+    return _SECRET_KV.sub(lambda m: m.group("key") + MASK, masked)
 
 
 def _clean(value):

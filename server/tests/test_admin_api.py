@@ -265,9 +265,12 @@ class TestHealthEndpoints:
         assert data["status"] == "ok"
         assert "version" in data
 
-    def test_health_check_detailed(self, client: TestClient):
-        """Test detailed health check."""
-        response = client.get("/health/detailed")
+    def test_health_check_detailed(self, client: TestClient, auth_headers: dict):
+        """Test detailed health check requires superadmin auth."""
+        unauth = client.get("/health/detailed")
+        assert unauth.status_code == 401
+
+        response = client.get("/health/detailed", headers=auth_headers)
 
         assert response.status_code == 200
         data = response.json()

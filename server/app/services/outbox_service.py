@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import random
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -216,9 +217,9 @@ def finish_event(event_id, token, error=None, session_factory=SessionLocal):
             row.last_error = None
         else:
             row.last_error = str(error)[:500]
-            row.available_at = now_utc() + timedelta(
-                seconds=min(3600, 2**row.attempts * 5)
-            )
+            base_delay = min(3600, 2**row.attempts * 5)
+            jittered = max(1, int(base_delay * random.uniform(0.8, 1.2)))
+            row.available_at = now_utc() + timedelta(seconds=jittered)
         db.commit()
 
 

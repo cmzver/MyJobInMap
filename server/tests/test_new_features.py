@@ -632,9 +632,9 @@ class TestPrometheusMetrics:
 class TestHealthWebSocket:
     """WebSocket status в /health/detailed."""
 
-    def test_health_detailed_has_websocket(self, client):
+    def test_health_detailed_has_websocket(self, client, auth_headers):
         """health/detailed содержит WebSocket статус."""
-        response = client.get("/health/detailed")
+        response = client.get("/health/detailed", headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
         assert "websocket" in data

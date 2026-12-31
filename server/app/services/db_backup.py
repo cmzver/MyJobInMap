@@ -146,12 +146,36 @@ def _pg_command(tool: str, args: list) -> tuple:
     return cmd, _pg_env(p["password"])
 
 
+def _sanitize_cmd_for_log(cmd: list) -> str:
+    """Убрать секреты (PGPASSWORD=...) и длинные флаги перед выводом в лог."""
+    safe_parts = []
+    for part in cmd:
+        if part.startswith("--"):
+            continue
+        if "PGPASSWORD=" in part:
+            safe_parts.append("PGPASSWORD=***")
+        else:
+            safe_parts.append(part)
+    return " ".join(safe_parts)
+
+
 def _run_pg(cmd: list, env: dict, what: str, *, stdout=None, stdin=None) -> None:
-    logger.info("%s: %s", what, " ".join(c for c in cmd if not c.startswith("--")))
+    logger.info("%s: %s", what, _sanitize_cmd_for_log(cmd))
     try:
         subprocess.run(
-            cmd, check=True, env=env, stdout=stdout, stdin=stdin, stderr=subprocess.PIPE
+            cmd,
+            check=True,
+            env=env,
+            stdout=stdout,
+            stdin=stdin,
+            stderr=subprocess.PIPE,
+            timeout=settings.DB_BACKUP_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired as e:
+        raise DBBackupError(
+            f"{what} превысил таймаут ({settings.DB_BACKUP_TIMEOUT_SECONDS} с)",
+            504,
+        ) from e
     except FileNotFoundError as e:
         raise DBBackupError(
             f"{cmd[0]} не найден — установите postgresql-client "

@@ -284,6 +284,13 @@ class Settings(BaseSettings):
     BEWARD_TIMEOUT: float = Field(
         default=10.0, description="Таймаут запроса к панели, сек"
     )
+    BEWARD_ALLOWED_CIDRS: Annotated[List[str], NoDecode] = Field(
+        default=["10.80.0.0/16"],
+        description=(
+            "Разрешённые подсети CIDR для IP домофонных панелей (защита от SSRF). "
+            "В .env через запятую, например: 10.80.0.0/16"
+        ),
+    )
     BEWARD_SNAPSHOT_CACHE_TTL: float = Field(
         default=1.0, description="TTL кэша JPEG-кадра панели, сек (мягкий режим)"
     )
@@ -300,6 +307,72 @@ class Settings(BaseSettings):
         default=45.0,
         description="Сколько держать туннель поднятым после последнего обращения, сек",
     )
+
+    # === Таймауты БД и бэкапов ===
+    PG_STATEMENT_TIMEOUT_MS: int = Field(
+        default=30000, ge=0, description="PostgreSQL statement_timeout (мс, 0 — выкл.)"
+    )
+    PG_LOCK_TIMEOUT_MS: int = Field(
+        default=10000, ge=0, description="PostgreSQL lock_timeout (мс, 0 — выкл.)"
+    )
+    SLOW_QUERY_THRESHOLD_MS: int = Field(
+        default=500,
+        ge=0,
+        description="Порог логирования медленных SQL-запросов (мс, 0 — выкл.)",
+    )
+    DB_BACKUP_TIMEOUT_SECONDS: int = Field(
+        default=600, ge=10, description="Таймаут pg_dump / pg_restore (сек)"
+    )
+
+    # === Безопасность API и наблюдаемость ===
+    DOCS_ENABLED: Optional[bool] = Field(
+        default=None,
+        description="Включить /docs, /redoc, /openapi.json (по умолчанию выкл. в production)",
+    )
+    ALLOW_DANGEROUS_DB_ADMIN_IN_PROD: bool = Field(
+        default=False,
+        description="Разрешить /api/admin/db/seed и DELETE /api/admin/tasks в production",
+    )
+    REFRESH_COOKIE_NAME: str = Field(
+        default="fw_refresh_token",
+        description="Имя HttpOnly cookie для refresh-токена портала",
+    )
+    CSRF_COOKIE_NAME: str = Field(
+        default="fw_csrf_token",
+        description="Имя cookie double-submit CSRF-токена портала",
+    )
+    COOKIE_SECURE: Optional[bool] = Field(
+        default=None,
+        description="Флаг Secure у auth-cookies (по умолчанию True в production)",
+    )
+    COOKIE_SAMESITE: str = Field(
+        default="lax",
+        description="Политика SameSite для auth-cookies (lax/strict/none)",
+    )
+    SENTRY_DSN: str = Field(
+        default="",
+        description="Sentry/GlitchTip DSN (пусто — отключено)",
+    )
+    SENTRY_TRACES_SAMPLE_RATE: float = Field(
+        default=0.1,
+        ge=0.0,
+        le=1.0,
+        description="Доля трейсов для Sentry",
+    )
+
+    @field_validator("BEWARD_ALLOWED_CIDRS", mode="before")
+    @classmethod
+    def _split_beward_cidrs(cls, value):
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return []
+            if text.startswith("["):
+                import json
+
+                return json.loads(text)
+            return [part.strip() for part in text.split(",") if part.strip()]
+        return value
 
     # === Вычисляемые пути (не из env) ===
     @computed_field

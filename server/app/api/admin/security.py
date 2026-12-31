@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import (
+    AuditEventModel,
     BlockedIPModel,
     IPAllowlistModel,
     IPSecurityEventModel,
@@ -29,7 +30,7 @@ from app.models import (
 )
 from app.models.base import utcnow
 from app.schemas.datetime_utc import iso_utc
-from app.services import get_current_admin
+from app.services import get_current_superadmin
 from app.services.ip_guard import ip_guard
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ def _event_to_dict(row: IPSecurityEventModel) -> dict:
 @router.get("/overview")
 def security_overview(
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Сводка для дашборда безопасности: счётчики и статистика."""
     now = utcnow()
@@ -186,8 +187,10 @@ def security_overview(
 @router.get("/blocked")
 def list_blocked(
     include_expired: bool = Query(False),
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Список заблокированных IP (по умолчанию только активные)."""
     now = utcnow()
@@ -198,7 +201,12 @@ def list_blocked(
             | (BlockedIPModel.expires_at.is_(None))
             | (BlockedIPModel.expires_at > now)
         )
-    rows = query.order_by(BlockedIPModel.created_at.desc()).all()
+    rows = (
+        query.order_by(BlockedIPModel.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
     return [_ban_to_dict(r) for r in rows]
 
 
@@ -206,7 +214,7 @@ def list_blocked(
 def block_ip(
     payload: BlockIPRequest,
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Заблокировать IP вручную."""
     if (
@@ -240,7 +248,7 @@ def block_ip(
 def unblock_ip(
     ip_address: str,
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Разблокировать IP."""
     removed = ip_guard.unblock_ip(db, ip_address.strip(), by=admin.username)
@@ -253,7 +261,7 @@ def unblock_ip(
 @router.get("/allowlist")
 def list_allowlist(
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Белый список IP (никогда не банятся автоматически)."""
     rows = db.query(IPAllowlistModel).order_by(IPAllowlistModel.created_at.desc()).all()
@@ -264,7 +272,7 @@ def list_allowlist(
 def add_allowlist(
     payload: AllowlistRequest,
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Добавить IP в белый список (снимает активный бан, если был)."""
     row = ip_guard.add_to_allowlist(
@@ -278,7 +286,7 @@ def add_allowlist(
 def remove_allowlist(
     ip_address: str,
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Убрать IP из белого списка."""
     removed = ip_guard.remove_from_allowlist(db, ip_address.strip())
@@ -293,7 +301,7 @@ def list_events(
     ip_address: Optional[str] = Query(None),
     event_type: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    admin: UserModel = Depends(get_current_admin),
+    admin: UserModel = Depends(get_current_superadmin),
 ):
     """Лента последних событий безопасности (неудачные входы, баны и т.д.)."""
     query = db.query(IPSecurityEventModel)
@@ -303,3 +311,41 @@ def list_events(
         query = query.filter(IPSecurityEventModel.event_type == event_type)
     rows = query.order_by(IPSecurityEventModel.created_at.desc()).limit(limit).all()
     return [_event_to_dict(r) for r in rows]
+
+
+@router.get("/audit")
+def list_audit_events(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    action: Optional[str] = Query(None),
+    actor_username: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    admin: UserModel = Depends(get_current_superadmin),
+):
+    """Персистентный журнал административных и критических действий (только суперадмин)."""
+    query = db.query(AuditEventModel)
+    if action:
+        query = query.filter(AuditEventModel.action == action.strip())
+    if actor_username:
+        query = query.filter(AuditEventModel.actor_username == actor_username.strip())
+    rows = (
+        query.order_by(AuditEventModel.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "action": r.action,
+            "actor_user_id": r.actor_user_id,
+            "actor_username": r.actor_username,
+            "target_type": r.target_type,
+            "target_id": r.target_id,
+            "ip_address": r.ip_address,
+            "request_id": r.request_id,
+            "detail": r.detail,
+            "created_at": iso_utc(r.created_at),
+        }
+        for r in rows
+    ]

@@ -21,6 +21,9 @@ class AppUpdateInfo(BaseModel):
     file_size: Optional[int] = Field(
         default=None, description="Размер APK файла в байтах"
     )
+    sha256: Optional[str] = Field(
+        default=None, description="SHA-256 контрольная сумма APK (hex)"
+    )
     download_url: str = Field(description="URL для скачивания APK")
     created_at: UtcDateTime = Field(description="Дата публикации")
 

@@ -428,7 +428,13 @@ class TestAvatarUpload:
         response = client.post(
             "/api/auth/avatar",
             headers={"Authorization": f"Bearer {admin_token}"},
-            files={"avatar": ("avatar.png", b"fake-png-content", "image/png")},
+            files={
+                "avatar": (
+                    "avatar.png",
+                    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82",
+                    "image/png",
+                )
+            },
         )
 
         assert response.status_code == 200
@@ -440,7 +446,7 @@ class TestAvatarUpload:
 
         avatar_response = client.get(data["avatar_url"])
         assert avatar_response.status_code == 200
-        assert avatar_response.content == b"fake-png-content"
+        assert avatar_response.content.startswith((b"\xff\xd8\xff", b"\x89PNG"))
 
         saved_path = settings.UPLOADS_DIR / Path(admin_user.avatar_path)
         if saved_path.exists():

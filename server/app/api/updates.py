@@ -68,7 +68,7 @@ def download_latest_apk(
 @router.post(
     "/upload", response_model=AppUpdateInfo, status_code=status.HTTP_201_CREATED
 )
-async def upload_apk(
+def upload_apk(
     file: UploadFile = File(..., description="APK файл"),
     version_name: str | None = Form(
         default=None, description="Версия из APK, опционально для валидации"
@@ -84,7 +84,10 @@ async def upload_apk(
     """
     Загрузить новую версию APK. Только для администраторов.
     """
-    content = await file.read()
+    from app.services.update_service import MAX_APK_SIZE
+    from app.utils.uploads import read_bounded
+
+    content = read_bounded(file, MAX_APK_SIZE, status_code=400, label="APK файл")
     try:
         return service.upload(
             content=content,

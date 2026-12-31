@@ -1,15 +1,21 @@
 """
 Auth API — session
 ==================
-Выдача и ротация токенов: вход (с rate-limit и IP-guard) и refresh.
+Выдача, ротация и отзыв токенов: вход (с rate-limit и IP-guard), refresh
+(JSON body для мобильных/API клиентов или HttpOnly cookie + double-submit CSRF
+для веб-портала) и logout.
 """
 
+import hmac
+import secrets
 from datetime import datetime, timezone
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import UserModel, get_db
 from app.schemas import RefreshRequest, Token
 from app.services import (
@@ -20,6 +26,7 @@ from app.services import (
     verify_refresh_token,
 )
 from app.services.audit_log import audit_login_failed, audit_login_success
+from app.services.auth import revoke_refresh_session_by_token
 from app.services.ip_guard import ip_guard
 from app.services.rate_limiter import login_rate_limiter
 from app.services.role_utils import public_role_value
@@ -27,6 +34,73 @@ from app.services.user_group_service import resolve_base_access, resolve_role_la
 from app.utils import build_user_avatar_url
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+
+
+def _cookie_secure() -> bool:
+    if settings.COOKIE_SECURE is not None:
+        return settings.COOKIE_SECURE
+    return settings.is_production
+
+
+def _set_auth_cookies(response: Response, refresh_token: str) -> None:
+    """Установить HttpOnly refresh cookie и double-submit CSRF cookie для портала."""
+    max_age = settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
+    secure = _cookie_secure()
+    samesite = settings.COOKIE_SAMESITE.lower()
+    if samesite not in {"lax", "strict", "none"}:
+        samesite = "lax"
+
+    response.set_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        max_age=max_age,
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        path="/api/auth",
+    )
+    response.set_cookie(
+        key=settings.CSRF_COOKIE_NAME,
+        value=secrets.token_urlsafe(32),
+        max_age=max_age,
+        httponly=False,
+        secure=secure,
+        samesite=samesite,
+        path="/",
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    secure = _cookie_secure()
+    samesite = settings.COOKIE_SAMESITE.lower()
+    if samesite not in {"lax", "strict", "none"}:
+        samesite = "lax"
+    response.delete_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        path="/api/auth",
+        secure=secure,
+        samesite=samesite,
+    )
+    response.delete_cookie(
+        key=settings.CSRF_COOKIE_NAME,
+        path="/",
+        secure=secure,
+        samesite=samesite,
+    )
+
+
+def _verify_csrf_double_submit(request: Request) -> None:
+    cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME, "")
+    header_token = request.headers.get("X-CSRF-Token", "")
+    if (
+        not cookie_token
+        or not header_token
+        or not hmac.compare_digest(cookie_token, header_token)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Некорректный CSRF-токен",
+        )
 
 
 def _build_token_response(
@@ -60,6 +134,7 @@ def _build_token_response(
 @router.post("/login", response_model=Token)
 def login(
     request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ):
@@ -67,23 +142,10 @@ def login(
     Авторизация пользователя.
 
     **Rate Limiting**: Максимум 5 попыток входа в течение 60 секунд с одного IP адреса.
-
-    Args:
-        request: HTTP request (for extracting client IP)
-        form_data: OAuth2 форма с username и password
-        db: Database session
-
-    Returns:
-        Token with access_token, user info, and role
-
-    Raises:
-        429 Too Many Requests: Если превышено количество попыток входа
-        401 Unauthorized: Если неверные учётные данные
+    Устанавливает HttpOnly refresh-cookie и CSRF-cookie для браузера и возвращает
+    JSON-пару токенов для нативных клиентов.
     """
-    # Получить реальный IP клиента (с учётом реверс-прокси, если TRUST_PROXY_HEADERS)
     client_ip = ip_guard.get_client_ip(request)
-
-    # Проверить rate limit
     is_allowed, _remaining = login_rate_limiter.is_allowed(client_ip)
 
     if not is_allowed:
@@ -94,16 +156,12 @@ def login(
             headers={"Retry-After": str(retry_after)},
         )
 
-    # Аутентифицировать пользователя
     user = authenticate_user(db, form_data.username, form_data.password)
     if not user:
         audit_login_failed(form_data.username, client_ip)
-        # Персистентный учёт неудач + авто-бан IP при переборе паролей
         ip_guard.record_login_failure(db, client_ip, form_data.username)
         raise HTTPException(status_code=401, detail="Неверный логин или пароль")
 
-    # Успешный вход — сбросить короткий rate-limit и записать успех в журнал
-    # (счётчик брутфорса в ip_guard считается «с последнего успеха»)
     login_rate_limiter.reset(client_ip)
     ip_guard.record_login_success(db, client_ip, username=user.username)
     audit_login_success(user.id, user.username, client_ip)
@@ -111,29 +169,43 @@ def login(
     user.last_login = datetime.now(timezone.utc)
     db.commit()
 
-    return _build_token_response(user, db)
+    token_resp = _build_token_response(user, db)
+    _set_auth_cookies(response, token_resp.refresh_token)
+    return token_resp
 
 
 @router.post("/refresh", response_model=Token)
-def refresh_token(data: RefreshRequest, db: Session = Depends(get_db)):
+def refresh_token(
+    request: Request,
+    response: Response,
+    data: Optional[RefreshRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
     """
     Обновить access token с помощью refresh token.
 
-    Возвращает новую пару access + refresh токенов.
-    Старый refresh token становится невалидным (ротация).
-
-    Args:
-        data: Запрос с refresh_token
-        db: Database session
-
-    Returns:
-        Новая пара токенов + информация о пользователе
-
-    Raises:
-        401 Unauthorized: Если refresh token невалидный или истёк
+    Поддерживает два режима:
+    - JSON body ``{"refresh_token": "..."}`` (Android / API-клиенты);
+    - HttpOnly cookie ``fw_refresh_token`` + заголовок ``X-CSRF-Token`` (веб-портал).
     """
-    payload = verify_refresh_token(data.refresh_token)
+    raw_refresh: Optional[str] = data.refresh_token if data else None
+    using_cookie = False
+    if not raw_refresh:
+        raw_refresh = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+        using_cookie = True
+        if raw_refresh:
+            _verify_csrf_double_submit(request)
+
+    if not raw_refresh:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Сессия истекла, войдите снова",
+        )
+
+    payload = verify_refresh_token(raw_refresh)
     if payload is None:
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Сессия истекла, войдите снова",
@@ -143,46 +215,79 @@ def refresh_token(data: RefreshRequest, db: Session = Depends(get_db)):
     username = payload.get("sub")
 
     if not user_id or not username:
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Сессия недействительна, войдите снова",
         )
 
-    # Проверяем, что пользователь существует и активен
     user = db.query(UserModel).filter(UserModel.id == user_id).first()
     if not user or not user.is_active:
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Пользователь не найден или отключён",
         )
 
-    # Проверяем, что организация активна
     if user.organization_id is not None and (
         user.organization is None or not user.organization.is_active
     ):
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Организация деактивирована",
         )
 
-    # Проверяем что username совпадает (защита от переиспользования ID)
     if user.username != username:
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Сессия недействительна, войдите снова",
         )
 
     if payload.get("auth_version", 0) != user.auth_version:
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Сессия завершена, войдите снова",
         )
 
-    new_refresh_token = rotate_refresh_token(db, data.refresh_token, payload, user)
+    new_refresh_token = rotate_refresh_token(db, raw_refresh, payload, user)
     if new_refresh_token is None:
+        if using_cookie:
+            _clear_auth_cookies(response)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Сессия недействительна, войдите снова",
         )
 
-    return _build_token_response(user, db, refresh_token=new_refresh_token)
+    token_resp = _build_token_response(user, db, refresh_token=new_refresh_token)
+    _set_auth_cookies(response, new_refresh_token)
+    return token_resp
+
+
+@router.post("/logout")
+def logout(
+    request: Request,
+    response: Response,
+    data: Optional[RefreshRequest] = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    """Завершить текущую сессию: погасить семейство refresh-токена и очистить cookies."""
+    raw_refresh: Optional[str] = data.refresh_token if data else None
+    if not raw_refresh:
+        raw_refresh = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+        if raw_refresh and not request.headers.get("Authorization"):
+            _verify_csrf_double_submit(request)
+
+    revoked = False
+    if raw_refresh:
+        revoked = revoke_refresh_session_by_token(db, raw_refresh)
+
+    _clear_auth_cookies(response)
+    return {"status": "ok", "revoked": revoked}

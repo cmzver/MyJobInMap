@@ -97,9 +97,15 @@ def create_task(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: UserModel = Depends(require_permission("create_tasks")),
+    idempotency_key: IdempotencyKey = None,
     task_service=Depends(get_task_service),
 ):
-    """Создать новую заявку"""
+    """Создать новую заявку (поддерживает Idempotency-Key против дублей при ретрае)."""
+    scope = "task:create"
+    cached = cached_response(db, user.id, idempotency_key, scope)
+    if cached is not None:
+        return cached
+
     if task.assigned_user_id and not check_permission(db, user, "assign_tasks"):
         raise HTTPException(status_code=403, detail="Нет прав на назначение задач")
 
@@ -134,8 +140,16 @@ def create_task(
                     commit=False,
                     send_push=True,
                 )
+        response_obj = task_to_response(db_task)
+        stage_response(db, user.id, idempotency_key, scope, response_obj)
         db.commit()
         db.refresh(db_task)
+    except IntegrityError:
+        db.rollback()
+        cached = cached_response(db, user.id, idempotency_key, scope)
+        if cached is not None:
+            return cached
+        raise
     except TaskServiceError as exc:
         db.rollback()
         raise HTTPException(status_code=exc.status_code, detail=exc.message)

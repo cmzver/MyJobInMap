@@ -376,9 +376,9 @@ class TestBackupScheduler:
 class TestHealthSchedulerStatus:
     """Test /health/detailed includes backup_scheduler info."""
 
-    def test_health_detailed_includes_backup_scheduler(self, client):
+    def test_health_detailed_includes_backup_scheduler(self, client, auth_headers):
         """Health detailed endpoint should include backup_scheduler field."""
-        response = client.get("/health/detailed")
+        response = client.get("/health/detailed", headers=auth_headers)
         assert response.status_code == 200
         data = response.json()
         assert "backup_scheduler" in data

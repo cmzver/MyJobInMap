@@ -69,7 +69,9 @@ class UserService:
         )
 
     def get_stats(self, actor: UserModel, user_id: int) -> UserStatsResponse:
-        """Статистика пользователя по заявкам (счётчики, заработок, периоды)."""
+        """Статистика пользователя по заявкам (SQL-агрегация без загрузки всех строк в RAM)."""
+        from sqlalchemy import case, func
+
         user = self.db.query(UserModel).filter(UserModel.id == user_id).first()
         if not user:
             raise UserServiceError("Пользователь не найден", 404)
@@ -77,75 +79,100 @@ class UserService:
         tenant = TenantFilter(actor)
         tenant.enforce_access(user)
 
-        all_tasks = (
-            tenant.apply(self.db.query(TaskModel), TaskModel)
-            .filter(TaskModel.assigned_user_id == user_id)
-            .all()
-        )
-
-        total_tasks = len(all_tasks)
-        completed_tasks = sum(1 for t in all_tasks if t.status == "DONE")
-        in_progress_tasks = sum(1 for t in all_tasks if t.status == "IN_PROGRESS")
-        new_tasks = sum(1 for t in all_tasks if t.status == "NEW")
-
-        completed_paid_tasks = [
-            t for t in all_tasks if t.status == "DONE" and t.is_paid
-        ]
-        total_earnings = sum(
-            (t.payment_amount or 0 for t in completed_paid_tasks), Decimal(0)
-        )
-        paid_tasks_count = len(completed_paid_tasks)
-        remote_tasks_count = sum(1 for t in all_tasks if t.is_remote)
-
-        # «Этот месяц/неделя» — по календарю бизнеса, как в аналитике
+        # «Этот месяц/неделя» — по календарю бизнеса, как в аналитике.
+        # В БД колонка completed_at хранит naive UTC — приводим границы к naive UTC.
         start_of_month, _, _ = resolve_analytics_period("month", None, None)
         start_of_week, _, _ = resolve_analytics_period("week", None, None)
+        month_naive = start_of_month.astimezone(timezone.utc).replace(tzinfo=None)
+        week_naive = start_of_week.astimezone(timezone.utc).replace(tzinfo=None)
 
-        def _as_utc(value):
-            if not value:
-                return None
-            if value.tzinfo is None:
-                return value.replace(tzinfo=timezone.utc)
-            return value.astimezone(timezone.utc)
+        is_done = TaskModel.status == "DONE"
+        is_paid_done = is_done & (TaskModel.is_paid == True)
+        amount = func.coalesce(TaskModel.payment_amount, 0)
 
-        completed_this_month = 0
-        earnings_this_month = Decimal(0)
-        completed_this_week = 0
-        earnings_this_week = Decimal(0)
-
-        for task in all_tasks:
-            if task.status != "DONE" or not task.completed_at:
-                continue
-
-            completed_at = _as_utc(task.completed_at)
-            if not completed_at:
-                continue
-
-            if completed_at >= start_of_month:
-                completed_this_month += 1
-                if task.is_paid:
-                    earnings_this_month += task.payment_amount or 0
-
-            if completed_at >= start_of_week:
-                completed_this_week += 1
-                if task.is_paid:
-                    earnings_this_week += task.payment_amount or 0
+        row = (
+            tenant.apply(
+                self.db.query(
+                    func.count(TaskModel.id),
+                    func.coalesce(func.sum(case((is_done, 1), else_=0)), 0),
+                    func.coalesce(
+                        func.sum(case((TaskModel.status == "IN_PROGRESS", 1), else_=0)),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(case((TaskModel.status == "NEW", 1), else_=0)), 0
+                    ),
+                    func.coalesce(func.sum(case((is_paid_done, amount), else_=0)), 0),
+                    func.coalesce(func.sum(case((is_paid_done, 1), else_=0)), 0),
+                    func.coalesce(
+                        func.sum(case((TaskModel.is_remote == True, 1), else_=0)), 0
+                    ),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (is_done & (TaskModel.completed_at >= month_naive), 1),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    is_paid_done
+                                    & (TaskModel.completed_at >= month_naive),
+                                    amount,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (is_done & (TaskModel.completed_at >= week_naive), 1),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    is_paid_done
+                                    & (TaskModel.completed_at >= week_naive),
+                                    amount,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                ),
+                TaskModel,
+            )
+            .filter(TaskModel.assigned_user_id == user_id)
+            .one()
+        )
 
         return UserStatsResponse(
             user_id=user.id,
             username=user.username,
             full_name=user.full_name or "",
-            total_tasks=total_tasks,
-            completed_tasks=completed_tasks,
-            in_progress_tasks=in_progress_tasks,
-            new_tasks=new_tasks,
-            total_earnings=total_earnings,
-            paid_tasks_count=paid_tasks_count,
-            remote_tasks_count=remote_tasks_count,
-            completed_this_month=completed_this_month,
-            earnings_this_month=earnings_this_month,
-            completed_this_week=completed_this_week,
-            earnings_this_week=earnings_this_week,
+            total_tasks=int(row[0] or 0),
+            completed_tasks=int(row[1] or 0),
+            in_progress_tasks=int(row[2] or 0),
+            new_tasks=int(row[3] or 0),
+            total_earnings=Decimal(str(row[4] or 0)),
+            paid_tasks_count=int(row[5] or 0),
+            remote_tasks_count=int(row[6] or 0),
+            completed_this_month=int(row[7] or 0),
+            earnings_this_month=Decimal(str(row[8] or 0)),
+            completed_this_week=int(row[9] or 0),
+            earnings_this_week=Decimal(str(row[10] or 0)),
         )
 
     def _get_or_404(self, user_id: int) -> UserModel:
@@ -284,11 +311,15 @@ class UserService:
         self.db.commit()
         self.db.refresh(user)
 
+        dumped_changes = data.model_dump(exclude_unset=True)
+        if "password" in dumped_changes:
+            dumped_changes["password"] = "***"
+
         audit_user_updated(
             actor.id,
             actor.username,
             user_id,
-            str(data.model_dump(exclude_unset=True)),
+            str(dumped_changes),
         )
         return user
 

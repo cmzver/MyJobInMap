@@ -494,10 +494,11 @@ class TestConversationManagement:
         )
         conv_id = create_resp.json()["id"]
 
+        valid_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
         resp = client.post(
             f"/api/chat/conversations/{conv_id}/avatar",
             headers=auth_headers,
-            files={"avatar": ("group.png", b"fake-image-content", "image/png")},
+            files={"avatar": ("group.png", valid_png, "image/png")},
         )
         assert resp.status_code == 200
 
@@ -512,7 +513,7 @@ class TestConversationManagement:
 
         file_resp = client.get(data["avatar_url"])
         assert file_resp.status_code == 200
-        assert file_resp.content == b"fake-image-content"
+        assert file_resp.content == valid_png
 
 
 class TestConversationManagementWebSocket:
@@ -1520,10 +1521,11 @@ class TestSendMessageWithAttachment:
     def test_image_attachment_with_caption(self, client, auth_headers, second_user):
         """Картинка с подписью → message_type=image, одно вложение, текст сохранён."""
         conv_id = self._create_direct(client, auth_headers, second_user)
+        valid_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
         resp = client.post(
             f"/api/chat/conversations/{conv_id}/messages/with-attachment",
             data={"text": "смотри"},
-            files={"file": ("pic.png", b"fake-image-bytes", "image/png")},
+            files={"file": ("pic.png", valid_png, "image/png")},
             headers=auth_headers,
         )
         assert resp.status_code == 200
@@ -1538,7 +1540,7 @@ class TestSendMessageWithAttachment:
         conv_id = self._create_direct(client, auth_headers, second_user)
         resp = client.post(
             f"/api/chat/conversations/{conv_id}/messages/with-attachment",
-            files={"file": ("doc.bin", b"binary", "application/octet-stream")},
+            files={"file": ("doc.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
             headers=auth_headers,
         )
         assert resp.status_code == 200
@@ -1550,9 +1552,10 @@ class TestSendMessageWithAttachment:
     def test_single_message_no_orphan(self, client, auth_headers, second_user):
         """В чате ровно одно сообщение с вложением — никакого пустого draft."""
         conv_id = self._create_direct(client, auth_headers, second_user)
+        valid_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
         client.post(
             f"/api/chat/conversations/{conv_id}/messages/with-attachment",
-            files={"file": ("a.png", b"x", "image/png")},
+            files={"file": ("a.png", valid_png, "image/png")},
             headers=auth_headers,
         )
         resp = client.get(

@@ -89,7 +89,7 @@ def delete_notification(
 
 
 @router.post("/send")
-async def send_notification(
+def send_notification(
     request: PushNotificationRequest,
     admin: UserModel = Depends(get_current_admin),
     service: NotificationService = Depends(get_notification_service),
@@ -102,7 +102,7 @@ async def send_notification(
 
 
 @router.post("/test")
-async def send_test_notification(
+def send_test_notification(
     admin: UserModel = Depends(get_current_admin),
     service: NotificationService = Depends(get_notification_service),
 ):

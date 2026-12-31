@@ -117,8 +117,9 @@ class BackupService:
         file_path = self.resolve_backup_path(filename)
         try:
             os.remove(file_path)
-        except Exception as e:
-            raise BackupServiceError(str(e), 500)
+        except Exception:
+            logger.exception("Не удалось удалить резервную копию %s", filename)
+            raise BackupServiceError("Не удалось удалить резервную копию", 500)
         audit_backup_deleted(actor.id, actor.username, filename)
 
     def restore_backup(self, filename: str, actor: UserModel) -> dict:
@@ -136,8 +137,9 @@ class BackupService:
             db_backup.restore_dump(backup_path)
         except db_backup.DBBackupError as e:
             raise BackupServiceError(e.message, e.status_code)
-        except Exception as e:
-            raise BackupServiceError(f"Не удалось восстановить базу: {e}", 500)
+        except Exception:
+            logger.exception("Не удалось восстановить БД из %s", filename)
+            raise BackupServiceError("Не удалось восстановить базу данных", 500)
 
         audit_backup_restored(actor.id, actor.username, filename)
         return {

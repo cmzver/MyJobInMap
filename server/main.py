@@ -38,16 +38,25 @@ from app.api import api_router
 from app.config import settings
 from app.models import SessionLocal, engine, get_db
 from app.models.base import run_migrations
-from app.services import create_default_users, init_firebase
+from app.services import create_default_users, get_current_superadmin, init_firebase
 from app.services.backup_scheduler import (
     get_scheduler_status,
     start_scheduler,
     stop_scheduler,
 )
 from app.services.ip_guard import ip_guard
+from app.services.observability import init_sentry
 from app.services.periodic_jobs import start_periodic_jobs, stop_periodic_jobs
 from app.services.websocket_manager import ws_manager
 from app.utils import log_redaction, validation_messages
+from app.utils.request_context import (
+    clear_actor,
+    org_id_var,
+    request_id_var,
+    reset_request_id,
+    set_request_id,
+    user_id_var,
+)
 
 # ============================================================================
 # Lifespan events
@@ -76,6 +85,15 @@ def setup_logging():
                     "logger": record.name,
                     "message": record.getMessage(),
                 }
+                req_id = request_id_var.get()
+                if req_id:
+                    log_record["request_id"] = req_id
+                uid = user_id_var.get()
+                if uid is not None:
+                    log_record["user_id"] = uid
+                oid = org_id_var.get()
+                if oid is not None:
+                    log_record["organization_id"] = oid
                 if record.exc_info:
                     log_record["exception"] = self.formatException(record.exc_info)
                 return json.dumps(log_record, ensure_ascii=False)
@@ -95,6 +113,7 @@ def setup_logging():
 setup_logging()
 # uvicorn пишет query целиком — /ws?token=<JWT> оказывался в docker logs
 log_redaction.install()
+init_sentry()
 logger = logging.getLogger(__name__)
 
 METRICS_ENABLED = False
@@ -185,10 +204,19 @@ async def lifespan(app: FastAPI):
 # FastAPI App
 # ============================================================================
 
+_docs_enabled = (
+    settings.DOCS_ENABLED
+    if settings.DOCS_ENABLED is not None
+    else not settings.is_production
+)
+
 app = FastAPI(
     title=settings.API_TITLE,
     description=settings.API_DESCRIPTION,
     version=settings.API_VERSION,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
     lifespan=lifespan,
 )
 
@@ -216,13 +244,24 @@ app.add_middleware(
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
-    """Добавляет уникальный X-Request-ID к каждому запросу для трассировки."""
+    """Добавляет уникальный X-Request-ID к каждому запросу для трассировки и JSON-логов."""
 
     async def dispatch(self, request: Request, call_next):
         request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
         request.state.request_id = request_id
-        response = await call_next(request)
+        token = set_request_id(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            clear_actor()
+            reset_request_id(token)
         response.headers["X-Request-ID"] = request_id
+        # Defense-in-depth заголовки безопасности даже при работе без Caddy
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault(
+            "Referrer-Policy", "strict-origin-when-cross-origin"
+        )
         return response
 
 
@@ -235,7 +274,7 @@ app.add_middleware(RequestIDMiddleware)
 
 # Эти пути не проходят через guard, чтобы healthcheck Docker и preflight CORS
 # не могли случайно упереться в лимит и «уронить» контейнер.
-_GUARD_EXEMPT_PATHS = {"/health", "/api/health"}
+_GUARD_EXEMPT_PATHS = {"/health", "/health/live", "/health/ready", "/api/health"}
 
 
 class IPGuardMiddleware(BaseHTTPMiddleware):
@@ -506,8 +545,60 @@ async def portal_spa_fallback(full_path: str):
 # ============================================================================
 
 
+@app.get("/health/live", tags=["System"])
+def health_live():
+    """Быстрая liveness-проба без обращений к БД."""
+    return {"status": "ok", "version": settings.API_VERSION}
+
+
+@app.get("/health/ready", tags=["System"])
+def health_ready(db: Session = Depends(get_db)):
+    """Readiness-проба: проверяет БД (и Redis при включённой realtime-шине)."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        logger.exception("Readiness check database probe failed")
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unavailable",
+                "version": settings.API_VERSION,
+                "database": "error",
+            },
+        )
+
+    redis_status = "disabled"
+    if settings.REALTIME_REDIS_ENABLED or settings.TASK_QUEUE_ENABLED:
+        try:
+            import redis as redis_lib
+
+            r = redis_lib.from_url(
+                settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2
+            )
+            r.ping()
+            redis_status = "connected"
+        except Exception:
+            logger.exception("Readiness check Redis probe failed")
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "status": "unavailable",
+                    "version": settings.API_VERSION,
+                    "database": "connected",
+                    "redis": "error",
+                },
+            )
+
+    return {
+        "status": "ok",
+        "version": settings.API_VERSION,
+        "database": "connected",
+        "redis": redis_status,
+    }
+
+
 @app.get("/health", tags=["System"])
-async def health_check(db: Session = Depends(get_db)):
+def health_check(db: Session = Depends(get_db)):
     """Проверка состояния сервера с реальной проверкой БД"""
     try:
         db.execute(text("SELECT 1"))
@@ -530,15 +621,12 @@ async def health_check(db: Session = Depends(get_db)):
 
 
 @app.get("/health/detailed", tags=["System"])
-async def health_check_detailed():
+def health_check_detailed(
+    db: Session = Depends(get_db),
+    admin=Depends(get_current_superadmin),
+):
     """
-    Детальная проверка состояния сервера.
-
-    Возвращает информацию о:
-    - Статус БД и количество записей
-    - Firebase status
-    - Использование памяти
-    - Uptime и версия Python
+    Детальная проверка состояния сервера (только для суперадмина).
     """
     import platform
 
@@ -553,12 +641,11 @@ async def health_check_detailed():
     task_count = 0
     user_count = 0
     try:
-        db = next(get_db())
         task_count = db.query(TaskModel).count()
         user_count = db.query(UserModel).count()
-        db.close()
-    except Exception as e:
-        db_status = f"error: {str(e)}"
+    except Exception:
+        logger.exception("Detailed health check DB probe failed")
+        db_status = "error"
 
     # Memory info
     process = psutil.Process()
@@ -594,15 +681,19 @@ async def health_check_detailed():
 
 
 @app.get("/api/info", tags=["System"])
-async def server_info(db: Session = Depends(get_db)):
+def server_info(
+    db: Session = Depends(get_db),
+    admin=Depends(get_current_superadmin),
+):
     """Информация о сервере"""
     from app.models import TaskModel, TaskPhotoModel, UserModel
     from app.services.geocoding import geocoding_service
     from app.services.push import firebase_app
 
     # Время работы сервера
-    uptime_seconds = int(
-        (datetime.now(timezone.utc) - app.state.start_time).total_seconds()
+    start_time = getattr(app.state, "start_time", datetime.now(timezone.utc))
+    uptime_seconds = max(
+        0, int((datetime.now(timezone.utc) - start_time).total_seconds())
     )
     hours = uptime_seconds // 3600
     minutes = (uptime_seconds % 3600) // 60

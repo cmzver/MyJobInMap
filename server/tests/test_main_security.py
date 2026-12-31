@@ -43,7 +43,7 @@ def test_health_returns_503_without_leaking_database_error():
         def execute(self, _query):
             raise RuntimeError("database password should not leak")
 
-    response = asyncio.run(main.health_check(db=BrokenSession()))
+    response = main.health_check(db=BrokenSession())
 
     assert response.status_code == 503
     assert b"database password should not leak" not in response.body

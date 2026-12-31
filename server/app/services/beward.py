@@ -19,6 +19,8 @@ Beward intercom driver
 """
 
 import asyncio
+import ipaddress
+import logging
 import re
 import secrets
 import time
@@ -28,6 +30,8 @@ import httpx
 
 from app.config import settings
 from app.services import wireguard
+
+logger = logging.getLogger(__name__)
 
 # Браузерный User-Agent — чтобы запросы были неотличимы от штатной веб-морды.
 _USER_AGENT = (
@@ -71,8 +75,46 @@ def _lock(host: str, port: int) -> asyncio.Lock:
     return lock
 
 
+def validate_panel_ip(host: str) -> str:
+    """Проверить IP домофонной панели против разрешённых CIDR (защита от SSRF).
+
+    Запрещает DNS-имена (включая внутренние Docker-сервисы вроде docker-proxy),
+    loopback (127.0.0.0/8), link-local (169.254.0.0/16), multicast и любые адреса
+    вне ``settings.BEWARD_ALLOWED_CIDRS``.
+    """
+    raw = (host or "").strip()
+    try:
+        addr = ipaddress.IPv4Address(raw)
+    except ValueError as exc:
+        raise ValueError(
+            "IP панели должен быть корректным IPv4-адресом (доменные имена запрещены)"
+        ) from exc
+
+    if (
+        addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_unspecified
+    ):
+        raise ValueError("Запрещённый сетевой адрес панели (loopback/link-local)")
+
+    allowed_cidrs = settings.BEWARD_ALLOWED_CIDRS or []
+    networks = []
+    for cidr in allowed_cidrs:
+        try:
+            networks.append(ipaddress.IPv4Network(cidr, strict=False))
+        except ValueError:
+            logger.warning("Некорректный CIDR в BEWARD_ALLOWED_CIDRS: %r", cidr)
+
+    if not networks or not any(addr in net for net in networks):
+        allowed_str = ", ".join(allowed_cidrs) or "(пусто)"
+        raise ValueError(f"IP панели {addr} вне разрешённых подсетей ({allowed_str})")
+    return str(addr)
+
+
 def _base_url(host: str, port: int) -> str:
-    return f"http://{host}:{port}"
+    safe_host = validate_panel_ip(host)
+    return f"http://{safe_host}:{port}"
 
 
 def _client() -> httpx.AsyncClient:
@@ -87,21 +129,39 @@ def _client() -> httpx.AsyncClient:
 
 
 async def _get(host: str, port: int, path: str) -> httpx.Response:
-    """GET по панели с обработкой сетевых ошибок и 401.
+    """GET по панели с обработкой сетевых ошибок, circuit breaker и 401.
 
     Оборачивается в on-demand WireGuard-сессию: туннель поднимается на время
     обращения (no-op, если WG отключён или уже поднят).
     """
-    url = _base_url(host, port) + path
+    try:
+        url = _base_url(host, port) + path
+    except ValueError as exc:
+        raise BewardError(str(exc)) from exc
+
+    from app.utils.circuit_breaker import CircuitBreakerOpenError, get_circuit_breaker
+
+    cb = get_circuit_breaker(
+        f"beward:{host}:{port}", failure_threshold=5, recovery_timeout=30.0
+    )
+    try:
+        cb.check()
+    except CircuitBreakerOpenError as exc:
+        raise BewardUnreachable(str(exc)) from exc
+
     try:
         async with wireguard.session():
             async with _client() as client:
                 resp = await client.get(url)
+        cb.record_success()
     except wireguard.WireGuardError as exc:
+        cb.record_failure()
         raise BewardUnreachable(f"WireGuard: {exc}") from exc
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as exc:
+        cb.record_failure()
         raise BewardUnreachable(str(exc)) from exc
     except httpx.HTTPError as exc:
+        cb.record_failure()
         raise BewardError(str(exc)) from exc
     if resp.status_code == 401:
         raise BewardAuthError("Панель отвергла учётные данные (401)")

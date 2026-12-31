@@ -9,8 +9,9 @@ Organizations API
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import OrganizationModel, TaskModel, UserModel, get_db
@@ -97,17 +98,29 @@ def _require_superadmin(
     return user
 
 
-def _org_to_response(org: OrganizationModel, db: Session) -> OrganizationResponse:
-    """Конвертировать модель в response."""
-    user_count = (
-        db.query(UserModel)
-        .filter(UserModel.organization_id == org.id, UserModel.is_active == True)
-        .count()
-    )
-    task_count = db.query(TaskModel).filter(TaskModel.organization_id == org.id).count()
-    address_count = (
-        db.query(AddressModel).filter(AddressModel.organization_id == org.id).count()
-    )
+def _org_to_response(
+    org: OrganizationModel,
+    db: Session,
+    *,
+    counts: Optional[tuple[int, int, int]] = None,
+) -> OrganizationResponse:
+    """Конвертировать модель в response (с опциональными предвычисленными счётчиками)."""
+    if counts is not None:
+        user_count, task_count, address_count = counts
+    else:
+        user_count = (
+            db.query(UserModel)
+            .filter(UserModel.organization_id == org.id, UserModel.is_active == True)
+            .count()
+        )
+        task_count = (
+            db.query(TaskModel).filter(TaskModel.organization_id == org.id).count()
+        )
+        address_count = (
+            db.query(AddressModel)
+            .filter(AddressModel.organization_id == org.id)
+            .count()
+        )
 
     return OrganizationResponse(
         id=org.id,
@@ -134,13 +147,56 @@ def _org_to_response(org: OrganizationModel, db: Session) -> OrganizationRespons
 @router.get("", response_model=List[OrganizationResponse])
 def list_organizations(
     include_inactive: bool = False,
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     user: UserModel = Depends(_require_superadmin),
     tenant_service: TenantService = Depends(get_tenant_service),
 ):
-    """Список всех организаций."""
+    """Список всех организаций (без N+1, с опциональной пагинацией)."""
     orgs = tenant_service.list_all(include_inactive=include_inactive)
-    return [_org_to_response(org, db) for org in orgs]
+    if offset:
+        orgs = orgs[offset:]
+    if limit is not None:
+        orgs = orgs[:limit]
+    if not orgs:
+        return []
+
+    org_ids = [o.id for o in orgs]
+    user_counts = dict(
+        db.query(UserModel.organization_id, func.count(UserModel.id))
+        .filter(
+            UserModel.organization_id.in_(org_ids),
+            UserModel.is_active == True,
+        )
+        .group_by(UserModel.organization_id)
+        .all()
+    )
+    task_counts = dict(
+        db.query(TaskModel.organization_id, func.count(TaskModel.id))
+        .filter(TaskModel.organization_id.in_(org_ids))
+        .group_by(TaskModel.organization_id)
+        .all()
+    )
+    address_counts = dict(
+        db.query(AddressModel.organization_id, func.count(AddressModel.id))
+        .filter(AddressModel.organization_id.in_(org_ids))
+        .group_by(AddressModel.organization_id)
+        .all()
+    )
+
+    return [
+        _org_to_response(
+            org,
+            db,
+            counts=(
+                user_counts.get(org.id, 0),
+                task_counts.get(org.id, 0),
+                address_counts.get(org.id, 0),
+            ),
+        )
+        for org in orgs
+    ]
 
 
 @router.post("", status_code=201, response_model=OrganizationResponse)

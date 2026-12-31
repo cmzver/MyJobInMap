@@ -10,9 +10,12 @@ app/api/updates.py — тонкий.
 подменяют через monkeypatch на временный каталог).
 """
 
+import hashlib
 import json
 import logging
+import os
 import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -22,6 +25,7 @@ from app.schemas.update import AppUpdateCheck, AppUpdateInfo
 from app.services.apk_metadata import extract_apk_version_info
 
 logger = logging.getLogger(__name__)
+_METADATA_LOCK = threading.Lock()
 
 settings = get_settings()
 
@@ -62,10 +66,24 @@ def _load_metadata() -> list[dict]:
 
 
 def _save_metadata(records: list[dict]) -> None:
-    """Сохранить метаданные обновлений в JSON файл."""
+    """Атомарно сохранить метаданные обновлений в JSON файл."""
     _ensure_apk_dir()
-    with open(METADATA_FILE, "w", encoding="utf-8") as f:
+    tmp_path = METADATA_FILE.with_suffix(".json.tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(records, f, ensure_ascii=False, indent=2, default=str)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, METADATA_FILE)
+
+
+def _compute_file_sha256(path: Path) -> Optional[str]:
+    if not path.exists():
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _get_latest_record() -> Optional[dict]:
@@ -77,12 +95,16 @@ def _get_latest_record() -> Optional[dict]:
 
 
 def _record_to_info(record: dict) -> AppUpdateInfo:
+    sha256 = record.get("sha256")
+    if not sha256 and record.get("filename"):
+        sha256 = _compute_file_sha256(APK_DIR / record["filename"])
     return AppUpdateInfo(
         version_name=record["version_name"],
         version_code=record["version_code"],
         release_notes=record.get("release_notes", ""),
         is_mandatory=record.get("is_mandatory", False),
         file_size=record.get("file_size"),
+        sha256=sha256,
         download_url=DOWNLOAD_URL,
         created_at=record["created_at"],
     )
@@ -173,54 +195,60 @@ class UpdateService:
                 400,
             )
 
-        # Проверяем, не существует ли версия с таким version_code
-        records = _load_metadata()
-        existing = next(
-            (r for r in records if r["version_code"] == extracted_version_code), None
-        )
-        if existing:
-            raise UpdateServiceError(
-                f"Версия с кодом {extracted_version_code} уже существует "
-                f"({existing['version_name']})",
-                409,
+        with _METADATA_LOCK:
+            # Проверяем, не существует ли версия с таким version_code
+            records = _load_metadata()
+            existing = next(
+                (r for r in records if r["version_code"] == extracted_version_code),
+                None,
             )
+            if existing:
+                raise UpdateServiceError(
+                    f"Версия с кодом {extracted_version_code} уже существует "
+                    f"({existing['version_name']})",
+                    409,
+                )
 
-        latest = _get_latest_record()
-        if latest is not None and extracted_version_code <= latest["version_code"]:
-            raise UpdateServiceError(
-                "version_code должен быть больше текущего максимального "
-                f"({latest['version_code']})",
-                409,
-            )
+            latest = max(records, key=lambda r: r["version_code"]) if records else None
+            if latest is not None and extracted_version_code <= latest["version_code"]:
+                raise UpdateServiceError(
+                    "version_code должен быть больше текущего максимального "
+                    f"({latest['version_code']})",
+                    409,
+                )
 
-        # Сохраняем APK файл
-        _ensure_apk_dir()
-        safe_filename = f"fieldworker-v{extracted_version_code}.apk"
-        apk_path = APK_DIR / safe_filename
+            # Сохраняем APK файл
+            _ensure_apk_dir()
+            safe_filename = f"fieldworker-v{extracted_version_code}.apk"
+            apk_path = APK_DIR / safe_filename
 
-        with open(apk_path, "wb") as f:
-            f.write(content)
+            with open(apk_path, "wb") as f:
+                f.write(content)
 
-        # Создаём запись
-        now = datetime.now(timezone.utc)
-        record = {
-            "version_name": extracted_version_name,
-            "version_code": extracted_version_code,
-            "release_notes": release_notes,
-            "is_mandatory": is_mandatory,
-            "filename": safe_filename,
-            "file_size": len(content),
-            "created_at": now.isoformat(),
-        }
+            sha256_hex = hashlib.sha256(content).hexdigest()
 
-        records.append(record)
-        _save_metadata(records)
+            # Создаём запись
+            now = datetime.now(timezone.utc)
+            record = {
+                "version_name": extracted_version_name,
+                "version_code": extracted_version_code,
+                "release_notes": release_notes,
+                "is_mandatory": is_mandatory,
+                "filename": safe_filename,
+                "file_size": len(content),
+                "sha256": sha256_hex,
+                "created_at": now.isoformat(),
+            }
+
+            records.append(record)
+            _save_metadata(records)
 
         logger.info(
-            "APK uploaded: v%s (code %d), %d bytes, by %s",
+            "APK uploaded: v%s (code %d), %d bytes, sha256=%s, by %s",
             extracted_version_name,
             extracted_version_code,
             len(content),
+            sha256_hex[:12],
             actor_username,
         )
 
@@ -230,29 +258,36 @@ class UpdateService:
             release_notes=release_notes,
             is_mandatory=is_mandatory,
             file_size=len(content),
+            sha256=sha256_hex,
             download_url=DOWNLOAD_URL,
             created_at=now,
         )
 
     def list_history(self) -> list[AppUpdateInfo]:
-        records = _load_metadata()
+        with _METADATA_LOCK:
+            records = _load_metadata()
         records.sort(key=lambda r: r["version_code"], reverse=True)
         return [_record_to_info(r) for r in records]
 
     def delete(self, version_code: int, actor_username: str) -> None:
-        records = _load_metadata()
-        record = next((r for r in records if r["version_code"] == version_code), None)
-        if record is None:
-            raise UpdateServiceError(f"Версия с кодом {version_code} не найдена", 404)
+        with _METADATA_LOCK:
+            records = _load_metadata()
+            record = next(
+                (r for r in records if r["version_code"] == version_code), None
+            )
+            if record is None:
+                raise UpdateServiceError(
+                    f"Версия с кодом {version_code} не найдена", 404
+                )
 
-        # Удаляем APK файл
-        apk_path = APK_DIR / record["filename"]
-        if apk_path.exists():
-            apk_path.unlink()
+            # Удаляем APK файл
+            apk_path = APK_DIR / record["filename"]
+            if apk_path.exists():
+                apk_path.unlink()
 
-        # Удаляем запись
-        records = [r for r in records if r["version_code"] != version_code]
-        _save_metadata(records)
+            # Удаляем запись
+            records = [r for r in records if r["version_code"] != version_code]
+            _save_metadata(records)
 
         logger.info(
             "APK deleted: v%s (code %d) by %s",

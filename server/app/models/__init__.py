@@ -37,6 +37,7 @@ from app.models.address import (
     SystemStatus,
     SystemType,
 )
+from app.models.audit import AuditEventModel
 from app.models.base import Base, SessionLocal, engine, get_db, init_db, run_migrations
 from app.models.chat import (
     ConversationMemberModel,
@@ -87,6 +88,7 @@ from app.models.user import DeviceModel, PushSubscriptionModel, UserModel
 
 __all__ = [
     "IdempotencyKeyModel",
+    "AuditEventModel",
     # Base
     "Base",
     "engine",

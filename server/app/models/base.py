@@ -5,6 +5,7 @@ Database Base
 """
 
 import logging
+import time
 from datetime import datetime, timezone
 
 from sqlalchemy import create_engine, event
@@ -52,6 +53,29 @@ def _register_unicode_case_functions(dbapi_connection, _connection_record):
         cursor.close()
 
 
+def _attach_slow_query_profiler(eng) -> None:
+    """Логировать SQL-запросы медленнее settings.SLOW_QUERY_THRESHOLD_MS."""
+
+    @event.listens_for(eng, "before_cursor_execute")
+    def _before_cursor_execute(
+        conn, cursor, statement, parameters, context, executemany
+    ):
+        conn.info.setdefault("_query_start_times", []).append(time.perf_counter())
+
+    @event.listens_for(eng, "after_cursor_execute")
+    def _after_cursor_execute(
+        conn, cursor, statement, parameters, context, executemany
+    ):
+        stack = conn.info.get("_query_start_times")
+        if not stack:
+            return
+        elapsed_ms = (time.perf_counter() - stack.pop()) * 1000.0
+        threshold = settings.SLOW_QUERY_THRESHOLD_MS
+        if threshold > 0 and elapsed_ms >= threshold:
+            compact = " ".join(statement.split())[:300]
+            logger.warning("Slow SQL (%.1f ms): %s", elapsed_ms, compact)
+
+
 def create_db_engine(url: str):
     """Построить engine под диалект URL — единая точка переключения режима БД.
 
@@ -76,15 +100,24 @@ def create_db_engine(url: str):
         event.listen(eng, "connect", _register_unicode_case_functions)
         return eng
     if url.startswith("postgresql") or url.startswith("postgres"):
-        return create_engine(
+        pg_opts: list[str] = []
+        if settings.PG_STATEMENT_TIMEOUT_MS > 0:
+            pg_opts.append(f"-c statement_timeout={settings.PG_STATEMENT_TIMEOUT_MS}")
+        if settings.PG_LOCK_TIMEOUT_MS > 0:
+            pg_opts.append(f"-c lock_timeout={settings.PG_LOCK_TIMEOUT_MS}")
+        connect_args = {"options": " ".join(pg_opts)} if pg_opts else {}
+        eng = create_engine(
             url,
             pool_pre_ping=True,
             pool_size=10,
             max_overflow=20,
             pool_recycle=300,
             pool_timeout=30,
+            connect_args=connect_args,
             echo=False,
         )
+        _attach_slow_query_profiler(eng)
+        return eng
     return create_engine(url, echo=False)
 
 

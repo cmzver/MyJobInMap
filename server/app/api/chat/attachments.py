@@ -35,10 +35,15 @@ from app.services.websocket_manager import (
     broadcast_chat_message,
     broadcast_chat_message_edited,
 )
+from app.utils.uploads import (
+    MAX_CHAT_ATTACHMENT_BYTES,
+    read_bounded,
+    validate_chat_attachment,
+)
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 МБ
+MAX_ATTACHMENT_BYTES = MAX_CHAT_ATTACHMENT_BYTES
 
 
 def _persist_chat_file(
@@ -48,8 +53,8 @@ def _persist_chat_file(
 
     Возвращает (относительный путь файла, путь thumbnail|None, mime).
     """
-    raw_ext = os.path.splitext(file.filename or "file")[1]
-    safe_name = f"{uuid.uuid4().hex}{raw_ext[:10]}"
+    safe_ext, mime = validate_chat_attachment(file.filename, content)
+    safe_name = f"{uuid.uuid4().hex}{safe_ext}"
     upload_dir = os.path.join(settings.UPLOADS_DIR, "chat")
     os.makedirs(upload_dir, exist_ok=True)
 
@@ -57,7 +62,6 @@ def _persist_chat_file(
         f.write(content)
 
     thumbnail_path: Optional[str] = None
-    mime = file.content_type or "application/octet-stream"
     if mime.startswith("image/"):
         try:
             from app.services import image_optimizer
@@ -91,9 +95,7 @@ def upload_attachment(
     if msg.sender_id != current_user.id:
         raise HTTPException(403, "Нельзя добавлять вложения к чужим сообщениям")
 
-    content: bytes = file.file.read()
-    if len(content) > MAX_ATTACHMENT_BYTES:
-        raise HTTPException(413, "Файл слишком большой (макс. 10 МБ)")
+    content: bytes = read_bounded(file, MAX_ATTACHMENT_BYTES, label="Вложение")
 
     file_path_rel, thumbnail_path, mime = _persist_chat_file(db, file, content)
 
@@ -154,9 +156,7 @@ def send_message_with_attachment(
     """
     chat_service._ensure_membership(db, conv_id, current_user.id)
 
-    content: bytes = file.file.read()
-    if len(content) > MAX_ATTACHMENT_BYTES:
-        raise HTTPException(413, "Файл слишком большой (макс. 10 МБ)")
+    content: bytes = read_bounded(file, MAX_ATTACHMENT_BYTES, label="Вложение")
 
     if reply_to_id:
         reply = (

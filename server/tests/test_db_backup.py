@@ -83,9 +83,18 @@ class TestPostgresCommands:
     def _capture_run(self, monkeypatch):
         captured = {}
 
-        def fake_run(cmd, check=True, env=None, stdout=None, stdin=None, stderr=None):
+        def fake_run(
+            cmd,
+            check=True,
+            env=None,
+            stdout=None,
+            stdin=None,
+            stderr=None,
+            timeout=None,
+        ):
             captured["cmd"] = cmd
             captured["env"] = env or {}
+            captured["timeout"] = timeout
             return None
 
         monkeypatch.setattr(db_backup.subprocess, "run", fake_run)
@@ -138,7 +147,15 @@ class TestPostgresCommands:
         monkeypatch.setattr(settings, "DATABASE_URL", PG_URL)
         monkeypatch.setattr(settings, "BACKUP_PG_DOCKER_CONTAINER", "")
 
-        def boom(cmd, check=True, env=None, stdout=None, stdin=None, stderr=None):
+        def boom(
+            cmd,
+            check=True,
+            env=None,
+            stdout=None,
+            stdin=None,
+            stderr=None,
+            timeout=None,
+        ):
             raise FileNotFoundError(cmd[0])
 
         monkeypatch.setattr(db_backup.subprocess, "run", boom)
