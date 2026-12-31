@@ -19,7 +19,7 @@ PyJWT==2.15.0
 
 # Templates & uploads
 jinja2==3.1.6
-python-multipart==0.0.31
+python-multipart==0.0.37
 Pillow==13.0.0
 reportlab==4.4.10
 pyaxmlparser==0.3.31
