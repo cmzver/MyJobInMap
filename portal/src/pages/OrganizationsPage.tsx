@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
+import { escapeHtml, sanitizeExternalUrl } from '@/utils/security'
 import { mutationToast } from '@/utils/apiError'
 import { formatDateOnly } from '@/utils/dateFormat'
 import { buildAdminUsernameSeed, sanitizeUsername } from '@/utils/organization'
@@ -239,12 +240,19 @@ export default function OrganizationsPage() {
       return
     }
 
+    const safeOrgName = escapeHtml(createdCredentials.organizationName)
+    const safeUsername = escapeHtml(createdCredentials.username)
+    const safePassword = escapeHtml(createdCredentials.password)
+    const safeLoginUrl = escapeHtml(
+      sanitizeExternalUrl(createdCredentials.loginUrl) ?? createdCredentials.loginUrl
+    )
+
     printWindow.document.write(`
       <!doctype html>
       <html lang="ru">
         <head>
           <meta charset="utf-8" />
-          <title>Карточка доступа ${createdCredentials.organizationName}</title>
+          <title>Карточка доступа ${safeOrgName}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 32px; color: #111827; }
             .card { max-width: 720px; border: 1px solid #d1d5db; border-radius: 20px; padding: 28px; }
@@ -262,13 +270,13 @@ export default function OrganizationsPage() {
         <body>
           <div class="card">
             <div class="eyebrow">FieldWorker access card</div>
-            <h1>${createdCredentials.organizationName}</h1>
+            <h1>${safeOrgName}</h1>
             <p>Первичный доступ администратора организации. Передайте эту карточку ответственному лицу и рекомендуйте сменить пароль после первого входа.</p>
             <div class="grid">
               <div class="row"><div class="label">Роль</div><div class="value">Администратор организации</div></div>
-              <div class="row"><div class="label">Логин</div><div class="value mono">${createdCredentials.username}</div></div>
-              <div class="row"><div class="label">Пароль</div><div class="value mono">${createdCredentials.password}</div></div>
-              <div class="row"><div class="label">Ссылка входа</div><div class="value mono">${createdCredentials.loginUrl}</div></div>
+              <div class="row"><div class="label">Логин</div><div class="value mono">${safeUsername}</div></div>
+              <div class="row"><div class="label">Пароль</div><div class="value mono">${safePassword}</div></div>
+              <div class="row"><div class="label">Ссылка входа</div><div class="value mono">${safeLoginUrl}</div></div>
             </div>
             <div class="footer">Сгенерировано из портала FieldWorker.</div>
           </div>

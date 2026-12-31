@@ -15,10 +15,11 @@ import LoginPage from '@/pages/LoginPage'
 import DashboardLayout from '@/layouts/DashboardLayout'
 import { ROUTER_FUTURE } from '@/config/routerFuture'
 
-// Страницы без входа: акт по ссылке и проверка подлинности распечатки
+// Страницы без входа: акт по ссылке, проверка подлинности и юридические документы
 const PublicActPage = lazy(() => import('@/pages/public/PublicActPage'))
 const ActVerifyPage = lazy(() => import('@/pages/public/ActVerifyPage'))
 const PublicTaskPage = lazy(() => import('@/pages/public/PublicTaskPage'))
+const LegalPage = lazy(() => import('@/pages/public/LegalPage'))
 // Кабинет клиента (представители УК/ТСЖ) — своя сессия, отдельно от входа сотрудников
 const CabinetApp = lazy(() => import('@/pages/cabinet/CabinetApp'))
 
@@ -160,6 +161,22 @@ function App() {
             element={
               <Suspense fallback={<PageLoader />}>
                 <ActVerifyPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/legal/privacy"
+            element={
+              <Suspense fallback={<PageLoader />}>
+                <LegalPage kind="privacy" />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/legal/terms"
+            element={
+              <Suspense fallback={<PageLoader />}>
+                <LegalPage kind="terms" />
               </Suspense>
             }
           />

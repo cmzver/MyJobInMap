@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   FakeSocket.all = []
   vi.stubGlobal('WebSocket', FakeSocket)
-  useAuthStore.setState({ token: 'old', refreshToken: 'r1', isAuthenticated: true, user: null })
+  useAuthStore.setState({ token: 'old', isAuthenticated: true, user: null })
 })
 
 afterEach(() => {
@@ -55,7 +55,7 @@ afterEach(() => {
 describe('useWebSocket: реконнект после отказа', () => {
   it('отвергнутое рукопожатие → обновление токена → соединение со свежим токеном', async () => {
     vi.mocked(refreshAccessToken).mockImplementation(async () => {
-      useAuthStore.setState({ token: 'fresh', refreshToken: 'r2' })
+      useAuthStore.setState({ token: 'fresh' })
       return 'fresh'
     })
     render()

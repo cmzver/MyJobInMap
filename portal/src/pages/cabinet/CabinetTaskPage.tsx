@@ -7,6 +7,7 @@ import { formatDateOnly, formatDateTime } from '@/utils/dateFormat'
 import Button from '@/components/Button'
 import Card from '@/components/Card'
 import { showApiError } from '@/utils/apiError'
+import { sanitizeExternalUrl } from '@/utils/security'
 import QueryStatePanel from '@/components/QueryStatePanel'
 import { ActRow, EmptyLine, TaskStatusBadge } from './CabinetShared'
 
@@ -28,9 +29,19 @@ function TelegramButton({ taskId }: { taskId: number }) {
     const target = window.open('', '_blank')
     setLoading(true)
     try {
-      const url = await cabinetApi.telegramLink(taskId)
-      if (target) target.location.href = url
-      else window.location.href = url
+      const rawUrl = await cabinetApi.telegramLink(taskId)
+      const safeUrl = sanitizeExternalUrl(rawUrl)
+      if (!safeUrl) {
+        target?.close()
+        showApiError(null, 'Некорректная ссылка Telegram')
+        return
+      }
+      if (target) {
+        target.opener = null
+        target.location.href = safeUrl
+      } else {
+        window.location.href = safeUrl
+      }
     } catch (error) {
       target?.close()
       showApiError(error, 'Уведомления в Telegram недоступны')

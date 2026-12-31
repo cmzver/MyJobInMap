@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from 'react'
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react'
 import Button from './Button'
+import { reportError } from '@/utils/errorTracking'
 
 interface Props {
   children: ReactNode
@@ -25,8 +26,10 @@ class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     this.setState({ errorInfo })
-    // Здесь можно отправить ошибку в Sentry или другой сервис
-    console.error('ErrorBoundary caught an error:', error, errorInfo)
+    reportError(error, { componentStack: errorInfo.componentStack })
+    if (import.meta.env.DEV) {
+      console.error('ErrorBoundary caught an error:', error, errorInfo)
+    }
   }
 
   handleReload = () => {
@@ -62,7 +65,7 @@ class ErrorBoundary extends Component<Props, State> {
               Произошла непредвиденная ошибка. Попробуйте обновить страницу или вернуться на главную.
             </p>
 
-            {this.state.error && (
+            {import.meta.env.DEV && this.state.error && (
               <div className="mb-6 text-left">
                 <details className="bg-gray-100 dark:bg-gray-700 rounded-lg p-3">
                   <summary className="text-sm font-medium text-gray-700 dark:text-gray-300 cursor-pointer">

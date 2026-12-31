@@ -6,22 +6,28 @@ let auth: typeof import('@/store/authStore')['useAuthStore']
 
 beforeAll(async () => {
   const storage = new Map<string, string>()
-  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) })
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
   auth = (await import('@/store/authStore')).useAuthStore
 })
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  auth.setState({ token: 'expired', refreshToken: 'refresh-1', isAuthenticated: true })
+  if (typeof document !== 'undefined') {
+    document.cookie = 'fw_csrf_token=csrf-test-123; path=/'
+  }
+  auth.setState({ token: 'expired', isAuthenticated: true })
 })
 
 const response = (config: InternalAxiosRequestConfig, data: unknown, status = 200): AxiosResponse =>
   ({ config, data, status, statusText: '', headers: new AxiosHeaders() })
 
-describe('session refresh', () => {
-  it('shares one rotating refresh across parallel 401s and retries both requests', async () => {
-    const refresh = vi.spyOn(axios, 'post').mockResolvedValue({ data: { access_token: 'fresh', refresh_token: 'refresh-2' } })
+describe('session refresh (HttpOnly cookie + CSRF)', () => {
+  it('shares one rotating refresh across parallel 401s with credentials and retries both requests', async () => {
+    const refresh = vi.spyOn(axios, 'post').mockResolvedValue({ data: { access_token: 'fresh' } })
     apiClient.defaults.adapter = async (config) => {
       if (config.headers.Authorization === 'Bearer expired') {
         throw new AxiosError('expired', 'ERR_BAD_REQUEST', config, undefined, response(config, {}, 401))
@@ -31,7 +37,12 @@ describe('session refresh', () => {
     const results = await Promise.all([apiClient.get('/tasks'), apiClient.get('/notifications')])
     expect(results.every((result) => result.data.ok)).toBe(true)
     expect(refresh).toHaveBeenCalledTimes(1)
-    expect(auth.getState().refreshToken).toBe('refresh-2')
+    expect(refresh).toHaveBeenCalledWith(
+      '/api/auth/refresh',
+      undefined,
+      expect.objectContaining({ withCredentials: true }),
+    )
+    expect(auth.getState().token).toBe('fresh')
   })
 
   it('keeps the session when refresh fails because of the network', async () => {
@@ -41,7 +52,18 @@ describe('session refresh', () => {
     }
     await expect(apiClient.get('/tasks')).rejects.toThrow('offline')
     expect(auth.getState().isAuthenticated).toBe(true)
-    expect(auth.getState().refreshToken).toBe('refresh-1')
+  })
+
+  it('revokes server session on logout without storing refreshToken in localStorage', async () => {
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: { status: 'ok' } })
+    auth.getState().logout()
+    expect(auth.getState().isAuthenticated).toBe(false)
+    expect(auth.getState().token).toBeNull()
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/auth/logout',
+      undefined,
+      expect.objectContaining({ withCredentials: true }),
+    )
   })
 
   it('preserves spaces in the password sent to login', async () => {

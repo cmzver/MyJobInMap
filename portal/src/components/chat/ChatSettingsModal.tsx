@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import toast from 'react-hot-toast'
 import { MoreVertical } from 'lucide-react'
+import { isFileWithinSizeLimit } from '@/utils/security'
 import Modal from '@/components/Modal'
 import Button from '@/components/Button'
 import Input from '@/components/Input'
@@ -179,6 +181,10 @@ export default function ChatSettingsModal({
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    if (!isFileWithinSizeLimit(file, 5)) {
+      toast.error('Размер фото чата не должен превышать 5 МБ')
+      return
+    }
     onUploadAvatar(file)
   }
 

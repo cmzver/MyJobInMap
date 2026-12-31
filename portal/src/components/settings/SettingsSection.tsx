@@ -1,7 +1,7 @@
 import type { ReactNode, SelectHTMLAttributes } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Check, Copy } from 'lucide-react'
-import { Children, useState } from 'react'
+import { Children, useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
 import { SELECT_CLASS, settingsTokens } from './tokens'
 
@@ -237,13 +237,21 @@ export function StatRow({
   copyText?: string
 }) {
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const handleCopy = async () => {
     if (!copyText) return
     try {
       await navigator.clipboard.writeText(copyText)
       setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
     } catch {
       /* clipboard unavailable */
     }

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import {
   AlertCircle,
@@ -27,7 +27,14 @@ export default function LoginPage() {
   const [error, setError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [shake, setShake] = useState(false)
+  const shakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const branding = resolveLoginBranding(publicBranding, location.search)
+
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current) clearTimeout(shakeTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (isAuthenticated && user?.role) {
@@ -49,7 +56,8 @@ export default function LoginPage() {
       const message = err instanceof Error ? err.message : 'Ошибка входа'
       setError(message)
       setShake(true)
-      setTimeout(() => setShake(false), 500)
+      if (shakeTimerRef.current) clearTimeout(shakeTimerRef.current)
+      shakeTimerRef.current = setTimeout(() => setShake(false), 500)
       if (import.meta.env.DEV) console.error('Login error:', err)
     } finally {
       setIsLoading(false)
@@ -187,6 +195,16 @@ export default function LoginPage() {
             )}
           </div>
         )}
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+          <Link to="/legal/privacy" className="hover:text-gray-800 hover:underline dark:hover:text-gray-200">
+            Политика конфиденциальности
+          </Link>
+          <span>·</span>
+          <Link to="/legal/terms" className="hover:text-gray-800 hover:underline dark:hover:text-gray-200">
+            Оферта
+          </Link>
+        </div>
 
         <p className="mt-4 text-center text-xs text-gray-400 dark:text-gray-500">
           &copy; {new Date().getFullYear()} {branding.appName}

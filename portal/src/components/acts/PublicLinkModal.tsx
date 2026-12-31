@@ -8,6 +8,7 @@ import { useCreatePublicLink } from '@/hooks/useActs'
 import type { Act, ActPublicLink } from '@/api/acts'
 import { formatDateOnly } from '@/utils/dateFormat'
 import { showApiError, showApiSuccess } from '@/utils/apiError'
+import { sanitizeExternalUrl } from '@/utils/security'
 
 /** Ссылка клиенту: подписать акт без входа или забрать PDF подписанного. */
 export default function PublicLinkModal({ act, onClose }: { act: Act; onClose: () => void }) {
@@ -47,15 +48,17 @@ export default function PublicLinkModal({ act, onClose }: { act: Act; onClose: (
               сейчас.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
-              <a
-                href={link.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center rounded-lg px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
-              >
-                <ExternalLink className="mr-1.5 h-4 w-4" />
-                Открыть
-              </a>
+              {sanitizeExternalUrl(link.url) && (
+                <a
+                  href={sanitizeExternalUrl(link.url) ?? undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center rounded-lg px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700"
+                >
+                  <ExternalLink className="mr-1.5 h-4 w-4" />
+                  Открыть
+                </a>
+              )}
               <Button onClick={copy}>
                 <Copy className="mr-1.5 h-4 w-4" />
                 Скопировать

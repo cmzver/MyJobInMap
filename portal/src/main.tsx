@@ -5,6 +5,9 @@ import App from './App'
 import './index.css'
 import { shouldRetryQuery } from '@/utils/queryRetry'
 import { ConfirmProvider } from '@/components/ConfirmDialog'
+import { initGlobalErrorTracking } from '@/utils/errorTracking'
+
+initGlobalErrorTracking()
 
 // После деплоя файлы прошлой сборки удаляются: открытая вкладка просит их
 // при переходе на ещё не загруженный раздел. Перезагружаемся один раз —

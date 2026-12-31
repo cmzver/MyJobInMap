@@ -9,6 +9,7 @@ import StatusBadge from '@/components/StatusBadge'
 import { STATUS_LABELS } from '@/config/taskConstants'
 import type { TaskStatus } from '@/types/task'
 import { formatDateOnly, formatDateTime } from '@/utils/dateFormat'
+import { sanitizeExternalUrl } from '@/utils/security'
 import { cn } from '@/utils/cn'
 import PublicShell, { PublicCard } from './PublicShell'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
@@ -131,9 +132,9 @@ export default function PublicTaskPage() {
 
       {(task.telegram_url || task.organization_phone) && (
         <PublicCard className="flex flex-wrap items-center gap-3">
-          {task.telegram_url && task.status !== 'DONE' && task.status !== 'CANCELLED' && (
+          {sanitizeExternalUrl(task.telegram_url) && task.status !== 'DONE' && task.status !== 'CANCELLED' && (
             <a
-              href={task.telegram_url}
+              href={sanitizeExternalUrl(task.telegram_url) ?? undefined}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center rounded-lg bg-primary-500 px-4 py-2 text-sm font-medium text-white hover:bg-primary-600"

@@ -18,18 +18,8 @@ export interface paths {
          * @description Авторизация пользователя.
          *
          *     **Rate Limiting**: Максимум 5 попыток входа в течение 60 секунд с одного IP адреса.
-         *
-         *     Args:
-         *         request: HTTP request (for extracting client IP)
-         *         form_data: OAuth2 форма с username и password
-         *         db: Database session
-         *
-         *     Returns:
-         *         Token with access_token, user info, and role
-         *
-         *     Raises:
-         *         429 Too Many Requests: Если превышено количество попыток входа
-         *         401 Unauthorized: Если неверные учётные данные
+         *     Устанавливает HttpOnly refresh-cookie и CSRF-cookie для браузера и возвращает
+         *     JSON-пару токенов для нативных клиентов.
          */
         post: operations["login_api_auth_login_post"];
         delete?: never;
@@ -51,20 +41,31 @@ export interface paths {
          * Refresh Token
          * @description Обновить access token с помощью refresh token.
          *
-         *     Возвращает новую пару access + refresh токенов.
-         *     Старый refresh token становится невалидным (ротация).
-         *
-         *     Args:
-         *         data: Запрос с refresh_token
-         *         db: Database session
-         *
-         *     Returns:
-         *         Новая пара токенов + информация о пользователе
-         *
-         *     Raises:
-         *         401 Unauthorized: Если refresh token невалидный или истёк
+         *     Поддерживает два режима:
+         *     - JSON body ``{"refresh_token": "..."}`` (Android / API-клиенты);
+         *     - HttpOnly cookie ``fw_refresh_token`` + заголовок ``X-CSRF-Token`` (веб-портал).
          */
         post: operations["refresh_token_api_auth_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout
+         * @description Завершить текущую сессию: погасить семейство refresh-токена и очистить cookies.
+         */
+        post: operations["logout_api_auth_logout_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -173,6 +174,46 @@ export interface paths {
          * @description Обновить настройки отправки отчётов
          */
         patch: operations["update_report_settings_api_auth_report_settings_patch"];
+        trace?: never;
+    };
+    "/api/auth/my-data/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export My Personal Data
+         * @description Выгрузка персональных данных текущего пользователя (152-ФЗ / GDPR).
+         */
+        get: operations["export_my_personal_data_api_auth_my_data_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/account/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete My Account
+         * @description Самостоятельная деактивация и обезличивание ПДн текущего пользователя (152-ФЗ).
+         */
+        post: operations["delete_my_account_api_auth_account_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/auth/permissions": {
@@ -592,7 +633,7 @@ export interface paths {
         put?: never;
         /**
          * Create Task
-         * @description Создать новую заявку
+         * @description Создать новую заявку (поддерживает Idempotency-Key против дублей при ретрае).
          */
         post: operations["create_task_api_tasks_post"];
         delete?: never;
@@ -2576,7 +2617,7 @@ export interface paths {
         put?: never;
         /**
          * Seed Database
-         * @description Добавить тестовые данные в БД.
+         * @description Добавить тестовые данные в БД (отключено в production).
          */
         post: operations["seed_database_api_admin_db_seed_post"];
         delete?: never;
@@ -2641,7 +2682,7 @@ export interface paths {
         post?: never;
         /**
          * Delete All Tasks
-         * @description Удалить все заявки (вместе с комментариями и фото).
+         * @description Удалить все заявки (отключено в production).
          */
         delete: operations["delete_all_tasks_api_admin_tasks_delete"];
         options?: never;
@@ -2769,6 +2810,26 @@ export interface paths {
          * @description Лента последних событий безопасности (неудачные входы, баны и т.д.).
          */
         get: operations["list_events_api_admin_security_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/security/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Events
+         * @description Персистентный журнал административных и критических действий (только суперадмин).
+         */
+        get: operations["list_audit_events_api_admin_security_audit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2926,7 +2987,7 @@ export interface paths {
         };
         /**
          * List Organizations
-         * @description Список всех организаций.
+         * @description Список всех организаций (без N+1, с опциональной пагинацией).
          */
         get: operations["list_organizations_api_admin_organizations_get"];
         put?: never;
@@ -3167,7 +3228,7 @@ export interface paths {
         };
         /**
          * Get Login Branding Settings
-         * @description �������� ��������� ��������� ��������� � ����� ��������� ��� �������� �����.
+         * @description Получить публичные настройки брендинга и контактов поддержки для страницы входа.
          */
         get: operations["get_login_branding_settings_api_public_login_branding_get"];
         put?: never;
@@ -4012,7 +4073,7 @@ export interface paths {
         };
         /**
          * Get Users
-         * @description Получить список пользователей (для назначения исполнителей)
+         * @description Получить список пользователей (для назначения исполнителей, с опциональной пагинацией).
          */
         get: operations["get_users_api_users_get"];
         put?: never;
@@ -4863,6 +4924,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/health/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health Live
+         * @description Быстрая liveness-проба без обращений к БД.
+         */
+        get: operations["health_live_health_live_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health Ready
+         * @description Readiness-проба: проверяет БД (и Redis при включённой realtime-шине).
+         */
+        get: operations["health_ready_health_ready_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -4892,13 +4993,7 @@ export interface paths {
         };
         /**
          * Health Check Detailed
-         * @description Детальная проверка состояния сервера.
-         *
-         *     Возвращает информацию о:
-         *     - Статус БД и количество записей
-         *     - Firebase status
-         *     - Использование памяти
-         *     - Uptime и версия Python
+         * @description Детальная проверка состояния сервера (только для суперадмина).
          */
         get: operations["health_check_detailed_health_detailed_get"];
         put?: never;
@@ -4933,6 +5028,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AccountDeleteRequest
+         * @description Подтверждение самоудаления/обезличивания учётной записи.
+         */
+        AccountDeleteRequest: {
+            /** Password */
+            password: string;
+        };
         /** ActCancelRequest */
         ActCancelRequest: {
             /** Reason */
@@ -5312,7 +5415,7 @@ export interface components {
         };
         /**
          * AddressComposeRequest
-         * @description ������ �� ������ ������
+         * @description Запрос на разбор адреса.
          */
         AddressComposeRequest: {
             /** City */
@@ -5328,7 +5431,7 @@ export interface components {
         };
         /**
          * AddressComposeResponse
-         * @description ��������� ������ ������
+         * @description Результат разбора адреса.
          */
         AddressComposeResponse: {
             /** Address */
@@ -5336,11 +5439,11 @@ export interface components {
         };
         /**
          * AddressContactCreate
-         * @description �������� ��������
+         * @description Создание контакта.
          */
         AddressContactCreate: {
             /**
-             * @description ��� ��������
+             * @description Тип контакта
              * @default other
              */
             contact_type: components["schemas"]["ContactType"];
@@ -5348,7 +5451,7 @@ export interface components {
             name: string;
             /**
              * Position
-             * @description ���������
+             * @description Должность
              */
             position?: string | null;
             /** Phone */
@@ -5359,18 +5462,18 @@ export interface components {
             notes?: string | null;
             /**
              * Is Primary
-             * @description �������� �������
+             * @description Основной контакт
              * @default false
              */
             is_primary: boolean;
         };
         /**
          * AddressContactResponse
-         * @description ����� � ���������
+         * @description Ответ с контактом.
          */
         AddressContactResponse: {
             /**
-             * @description ��� ��������
+             * @description Тип контакта
              * @default other
              */
             contact_type: components["schemas"]["ContactType"];
@@ -5378,7 +5481,7 @@ export interface components {
             name: string;
             /**
              * Position
-             * @description ���������
+             * @description Должность
              */
             position?: string | null;
             /** Phone */
@@ -5389,7 +5492,7 @@ export interface components {
             notes?: string | null;
             /**
              * Is Primary
-             * @description �������� �������
+             * @description Основной контакт
              * @default false
              */
             is_primary: boolean;
@@ -5404,7 +5507,7 @@ export interface components {
         };
         /**
          * AddressContactUpdate
-         * @description ���������� ��������
+         * @description Обновление контакта.
          */
         AddressContactUpdate: {
             contact_type?: components["schemas"]["ContactType"] | null;
@@ -5428,17 +5531,17 @@ export interface components {
         AddressCreate: {
             /**
              * Address
-             * @example ���, ������� ��., 1
+             * @example СПб, Невский пр., 1
              */
             address: string;
             /**
              * City
-             * @example �����-���������
+             * @example Санкт-Петербург
              */
             city?: string | null;
             /**
              * Street
-             * @example ������� ��������
+             * @example Невский проспект
              */
             street?: string | null;
             /**
@@ -5502,7 +5605,7 @@ export interface components {
             intercom_code?: string | null;
             /**
              * Management Company
-             * @example ��� �� ���
+             * @example ООО УК Дом
              */
             management_company?: string | null;
             /**
@@ -5512,12 +5615,12 @@ export interface components {
             management_phone?: string | null;
             /**
              * Notes
-             * @example ���� �� �����
+             * @example Вход со двора
              */
             notes?: string | null;
             /**
              * Extra Info
-             * @example ���. ���������� �� �������
+             * @example Доп. информация об объекте
              */
             extra_info?: string | null;
             /** Counterparty Id */
@@ -5525,7 +5628,7 @@ export interface components {
         };
         /**
          * AddressDocumentResponse
-         * @description ����� � ����������
+         * @description Ответ с документом.
          */
         AddressDocumentResponse: {
             /** Id */
@@ -5556,10 +5659,10 @@ export interface components {
         };
         /**
          * AddressEquipmentCreate
-         * @description �������� ������������
+         * @description Создание оборудования.
          */
         AddressEquipmentCreate: {
-            /** @description ��� ������������ */
+            /** @description Тип оборудования */
             equipment_type: components["schemas"]["EquipmentType"];
             /** Name */
             name: string;
@@ -5569,7 +5672,7 @@ export interface components {
             serial_number?: string | null;
             /**
              * Quantity
-             * @description ����������
+             * @description Количество
              * @default 1
              */
             quantity: number;
@@ -5580,7 +5683,7 @@ export interface components {
             /** Warranty Until */
             warranty_until?: string | null;
             /**
-             * @description ������
+             * @description Статус
              * @default working
              */
             status: components["schemas"]["EquipmentStatus"];
@@ -5588,16 +5691,16 @@ export interface components {
             notes?: string | null;
             /**
              * System Id
-             * @description ID ��������� �������
+             * @description ID связанной системы
              */
             system_id?: number | null;
         };
         /**
          * AddressEquipmentResponse
-         * @description ����� � �������������
+         * @description Ответ с оборудованием.
          */
         AddressEquipmentResponse: {
-            /** @description ��� ������������ */
+            /** @description Тип оборудования */
             equipment_type: components["schemas"]["EquipmentType"];
             /** Name */
             name: string;
@@ -5607,7 +5710,7 @@ export interface components {
             serial_number?: string | null;
             /**
              * Quantity
-             * @description ����������
+             * @description Количество
              * @default 1
              */
             quantity: number;
@@ -5618,7 +5721,7 @@ export interface components {
             /** Warranty Until */
             warranty_until?: string | null;
             /**
-             * @description ������
+             * @description Статус
              * @default working
              */
             status: components["schemas"]["EquipmentStatus"];
@@ -5626,7 +5729,7 @@ export interface components {
             notes?: string | null;
             /**
              * System Id
-             * @description ID ��������� �������
+             * @description ID связанной системы
              */
             system_id?: number | null;
             /** Id */
@@ -5640,7 +5743,7 @@ export interface components {
         };
         /**
          * AddressEquipmentUpdate
-         * @description ���������� ������������
+         * @description Обновление оборудования.
          */
         AddressEquipmentUpdate: {
             equipment_type?: components["schemas"]["EquipmentType"] | null;
@@ -5666,7 +5769,7 @@ export interface components {
         };
         /**
          * AddressFullResponse
-         * @description ������ �������� �������
+         * @description Полная карточка объекта.
          */
         AddressFullResponse: {
             /** Id */
@@ -5760,13 +5863,13 @@ export interface components {
         };
         /**
          * AddressHistoryEventType
-         * @description ���� ������� � ������� �������
+         * @description Типы событий в истории объекта.
          * @enum {string}
          */
         AddressHistoryEventType: "created" | "updated" | "document_added" | "document_removed" | "system_added" | "system_updated" | "equipment_added" | "equipment_updated" | "contact_added" | "contact_updated" | "panel_added" | "panel_updated" | "assignee_added" | "assignee_removed";
         /**
          * AddressHistoryResponse
-         * @description ����� � ������� �������
+         * @description Ответ с событием истории.
          */
         AddressHistoryResponse: {
             /** Id */
@@ -5785,7 +5888,7 @@ export interface components {
         };
         /**
          * AddressListResponse
-         * @description ������ ������� � ����������
+         * @description Список адресов с пагинацией.
          */
         AddressListResponse: {
             /** Items */
@@ -5801,7 +5904,7 @@ export interface components {
         };
         /**
          * AddressParseRequest
-         * @description ������ �� ������� ������
+         * @description Запрос на слияние адресов.
          */
         AddressParseRequest: {
             /** Address */
@@ -5809,7 +5912,7 @@ export interface components {
         };
         /**
          * AddressParseResponse
-         * @description ��������� �������� ������
+         * @description Результат слияния адресов.
          */
         AddressParseResponse: {
             /** City */
@@ -5825,7 +5928,7 @@ export interface components {
         };
         /**
          * AddressResponse
-         * @description ����� � ������� ������
+         * @description Ответ с данными адреса.
          */
         AddressResponse: {
             /** Id */
@@ -5884,7 +5987,7 @@ export interface components {
         };
         /**
          * AddressSearchResponse
-         * @description ���������� ����� ��� ������������
+         * @description Упрощённый адрес для автодополнения.
          */
         AddressSearchResponse: {
             /** Id */
@@ -5950,15 +6053,15 @@ export interface components {
         };
         /**
          * AddressSystemCreate
-         * @description �������� �������
+         * @description Создание системы.
          */
         AddressSystemCreate: {
-            /** @description ��� ������� */
+            /** @description Тип системы */
             system_type: components["schemas"]["SystemType"];
             /** Name */
             name: string;
             /**
-             * @description ������ �������
+             * @description Статус системы
              * @default active
              */
             status: components["schemas"]["SystemStatus"];
@@ -5975,15 +6078,15 @@ export interface components {
         };
         /**
          * AddressSystemResponse
-         * @description ����� � ��������
+         * @description Ответ с системой.
          */
         AddressSystemResponse: {
-            /** @description ��� ������� */
+            /** @description Тип системы */
             system_type: components["schemas"]["SystemType"];
             /** Name */
             name: string;
             /**
-             * @description ������ �������
+             * @description Статус системы
              * @default active
              */
             status: components["schemas"]["SystemStatus"];
@@ -6008,7 +6111,7 @@ export interface components {
         };
         /**
          * AddressSystemUpdate
-         * @description ���������� �������
+         * @description Обновление системы.
          */
         AddressSystemUpdate: {
             system_type?: components["schemas"]["SystemType"] | null;
@@ -6028,7 +6131,7 @@ export interface components {
         };
         /**
          * AddressUpdate
-         * @description ���������� ������ (��� ���� �����������)
+         * @description Обновление адреса (все поля опциональны).
          */
         AddressUpdate: {
             /** Address */
@@ -6134,6 +6237,11 @@ export interface components {
              * @description Размер APK файла в байтах
              */
             file_size?: number | null;
+            /**
+             * Sha256
+             * @description SHA-256 контрольная сумма APK (hex)
+             */
+            sha256?: string | null;
             /**
              * Download Url
              * @description URL для скачивания APK
@@ -6858,7 +6966,7 @@ export interface components {
         };
         /**
          * ContactType
-         * @description ���� ���������
+         * @description Типы контактов.
          * @enum {string}
          */
         ContactType: "chairman" | "elder" | "management" | "concierge" | "other";
@@ -7422,7 +7530,7 @@ export interface components {
         };
         /**
          * DocumentType
-         * @description ���� ����������
+         * @description Типы документов.
          * @enum {string}
          */
         DocumentType: "contract" | "estimate" | "act" | "scheme" | "passport" | "other";
@@ -7443,13 +7551,13 @@ export interface components {
         };
         /**
          * EquipmentStatus
-         * @description ������� ������������
+         * @description Статусы оборудования.
          * @enum {string}
          */
         EquipmentStatus: "working" | "faulty" | "dismantled";
         /**
          * EquipmentType
-         * @description ���� ������������
+         * @description Типы оборудования.
          * @enum {string}
          */
         EquipmentType: "camera" | "dvr" | "intercom_panel" | "intercom_handset" | "sensor" | "controller" | "reader" | "lock" | "switch" | "router" | "ups" | "other";
@@ -7661,7 +7769,7 @@ export interface components {
         };
         /**
          * LoginBrandingResponse
-         * @description ��������� ��������� ��������� � ����� ��������� ��� ������ �����.
+         * @description Публичные настройки брендинга и контактов поддержки для экрана входа.
          */
         LoginBrandingResponse: {
             /** Appname */
@@ -9493,13 +9601,13 @@ export interface components {
         };
         /**
          * SystemStatus
-         * @description ������� ������
+         * @description Статусы систем.
          * @enum {string}
          */
         SystemStatus: "active" | "maintenance" | "disabled";
         /**
          * SystemType
-         * @description ���� ������ �� ������������
+         * @description Типы систем на объекте.
          * @enum {string}
          */
         SystemType: "video_surveillance" | "intercom" | "fire_protection" | "access_control" | "fire_alarm" | "other";
@@ -10089,7 +10197,7 @@ export interface components {
         };
         /**
          * TaskStats
-         * @description ���������� ������ �� ������
+         * @description Статистика заявок по адресу.
          */
         TaskStats: {
             /**
@@ -10941,9 +11049,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["RefreshRequest"];
+                "application/json": components["schemas"]["RefreshRequest"] | null;
             };
         };
         responses: {
@@ -10954,6 +11062,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Token"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_api_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefreshRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -11126,6 +11267,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_my_personal_data_api_auth_my_data_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    delete_my_account_api_auth_account_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -12081,7 +12275,10 @@ export interface operations {
     create_task_api_tasks_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Повтор с тем же ключом вернёт сохранённый ответ (Android-outbox). */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -15957,6 +16154,8 @@ export interface operations {
         parameters: {
             query?: {
                 include_expired?: boolean;
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -16138,6 +16337,40 @@ export interface operations {
                 limit?: number;
                 ip_address?: string | null;
                 event_type?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_events_api_admin_security_audit_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                action?: string | null;
+                actor_username?: string | null;
             };
             header?: never;
             path?: never;
@@ -16482,6 +16715,8 @@ export interface operations {
         parameters: {
             query?: {
                 include_inactive?: boolean;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -18743,7 +18978,10 @@ export interface operations {
     };
     get_users_api_users_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number | null;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18757,6 +18995,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -20141,6 +20388,8 @@ export interface operations {
                 scope?: "mine" | "all";
                 status?: components["schemas"]["SupportTicketStatus"] | null;
                 category?: components["schemas"]["SupportTicketCategory"] | null;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -20298,6 +20547,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_live_health_live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    health_ready_health_ready_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

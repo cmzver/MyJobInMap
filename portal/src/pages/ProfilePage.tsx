@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { showApiError, showApiSuccess } from '@/utils/apiError'
-import { 
-  Lock, 
+import {
+  Lock,
   Save,
   Camera,
   CheckCircle,
@@ -15,6 +16,8 @@ import {
   Flame,
   Star,
   Trophy,
+  Download,
+  Trash2,
 } from 'lucide-react'
 import Card from '@/components/Card'
 import MetricCard from '@/components/MetricCard'
@@ -53,8 +56,11 @@ interface UserStats {
 const ACHIEVED_TONE = 'text-primary-600 dark:text-primary-400'
 
 export default function ProfilePage() {
-  const { user, setUser, token } = useAuthStore()
+  const { user, setUser, token, logout } = useAuthStore()
   const [activeTab, setActiveTab] = useState<'profile' | 'password' | 'stats'>('profile')
+  const [showDeleteForm, setShowDeleteForm] = useState(false)
+  const [deletePassword, setDeletePassword] = useState('')
+  const [isExporting, setIsExporting] = useState(false)
   const avatarInputRef = useRef<HTMLInputElement | null>(null)
 
   // Загрузка статистики пользователя
@@ -152,9 +158,50 @@ export default function ProfilePage() {
     updatePasswordMutation.mutate(data)
   }
 
+  const deleteAccountMutation = useMutation({
+    mutationFn: async (password: string) => {
+      await apiClient.post('/auth/account/delete', { password })
+    },
+    onSuccess: () => {
+      showApiSuccess('Учётная запись деактивирована, персональные данные обезличены')
+      logout()
+    },
+    onError: (err) => {
+      showApiError(err, 'Не удалось удалить аккаунт')
+    },
+  })
+
+  const handleExportPersonalData = async () => {
+    setIsExporting(true)
+    try {
+      const response = await apiClient.get('/auth/my-data/export', {
+        responseType: 'blob',
+      })
+      const blob = new Blob([response.data], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `fieldworker-personal-data-${user?.id ?? 'me'}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      showApiSuccess('Персональные данные выгружены')
+    } catch (err) {
+      showApiError(err, 'Не удалось выгрузить данные')
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
   const handleAvatarSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     if (!file) return
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Размер аватара не должен превышать 5 МБ')
+      event.target.value = ''
+      return
+    }
     uploadAvatarMutation.mutate(file)
     event.target.value = ''
   }
@@ -236,8 +283,15 @@ export default function ProfilePage() {
       </Card>
 
       {/* Tabs */}
-      <div className="flex space-x-1 bg-gray-100 dark:bg-gray-800 rounded-lg p-1">
+      <div
+        role="tablist"
+        aria-label="Разделы профиля"
+        className="flex space-x-1 bg-gray-100 dark:bg-gray-800 rounded-lg p-1"
+      >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'profile'}
           onClick={() => setActiveTab('profile')}
           className={`flex-1 px-4 py-2 text-sm font-medium rounded-md transition ${
             activeTab === 'profile'
@@ -248,6 +302,9 @@ export default function ProfilePage() {
           Личные данные
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'stats'}
           onClick={() => setActiveTab('stats')}
           className={`flex-1 px-4 py-2 text-sm font-medium rounded-md transition ${
             activeTab === 'stats'
@@ -258,6 +315,9 @@ export default function ProfilePage() {
           Статистика
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'password'}
           onClick={() => setActiveTab('password')}
           className={`flex-1 px-4 py-2 text-sm font-medium rounded-md transition ${
             activeTab === 'password'
@@ -271,36 +331,107 @@ export default function ProfilePage() {
 
       {/* Profile Form */}
       {activeTab === 'profile' && (
-        <Card>
-          <form onSubmit={profileForm.handleSubmit(onProfileSubmit)} className="space-y-4">
-            <Input
-              label="Полное имя"
-              {...profileForm.register('fullName', { required: 'Обязательное поле' })}
-              error={profileForm.formState.errors.fullName?.message}
-            />
-            
-            <Input
-              label="Email"
-              type="email"
-              {...profileForm.register('email')}
-            />
-            
-            <Input
-              label="Телефон"
-              type="tel"
-              {...profileForm.register('phone')}
-            />
-            
-            <Button
-              type="submit"
-              isLoading={updateProfileMutation.isPending}
-              className="w-full"
-            >
-              <Save size={18} className="mr-2" />
-              Сохранить
-            </Button>
-          </form>
-        </Card>
+        <div className="space-y-6">
+          <Card>
+            <form onSubmit={profileForm.handleSubmit(onProfileSubmit)} className="space-y-4">
+              <Input
+                label="Полное имя"
+                {...profileForm.register('fullName', { required: 'Обязательное поле' })}
+                error={profileForm.formState.errors.fullName?.message}
+              />
+
+              <Input
+                label="Email"
+                type="email"
+                {...profileForm.register('email')}
+              />
+
+              <Input
+                label="Телефон"
+                type="tel"
+                {...profileForm.register('phone')}
+              />
+
+              <Button
+                type="submit"
+                isLoading={updateProfileMutation.isPending}
+                className="w-full"
+              >
+                <Save size={18} className="mr-2" />
+                Сохранить
+              </Button>
+            </form>
+          </Card>
+
+          <Card>
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+                  Персональные данные (152-ФЗ)
+                </h3>
+                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  Вы можете выгрузить копию своих данных в формате JSON или деактивировать и
+                  обезличить свою учётную запись.{' '}
+                  <Link to="/legal/privacy" className="text-primary-600 hover:underline dark:text-primary-400">
+                    Политика конфиденциальности
+                  </Link>
+                  {' · '}
+                  <Link to="/legal/terms" className="text-primary-600 hover:underline dark:text-primary-400">
+                    Оферта
+                  </Link>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  isLoading={isExporting}
+                  onClick={handleExportPersonalData}
+                >
+                  <Download size={16} className="mr-2" />
+                  Выгрузить мои данные (JSON)
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={() => setShowDeleteForm((prev) => !prev)}
+                >
+                  <Trash2 size={16} className="mr-2" />
+                  Удалить аккаунт
+                </Button>
+              </div>
+
+              {showDeleteForm && (
+                <div className="rounded-lg border border-red-200 bg-red-50/60 p-4 dark:border-red-900/50 dark:bg-red-950/30">
+                  <p className="mb-3 text-sm text-red-700 dark:text-red-300">
+                    Учётная запись будет отключена, а ФИО, email, телефон и аватар безвозвратно
+                    удалены. Подтвердите действие текущим паролем:
+                  </p>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <div className="flex-1">
+                      <Input
+                        label="Текущий пароль"
+                        type="password"
+                        value={deletePassword}
+                        onChange={(e) => setDeletePassword(e.target.value)}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      isLoading={deleteAccountMutation.isPending}
+                      disabled={!deletePassword}
+                      onClick={() => deleteAccountMutation.mutate(deletePassword)}
+                    >
+                      Подтвердить удаление
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </Card>
+        </div>
       )}
 
       {/* Statistics Tab */}

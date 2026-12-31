@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { organizationSettingsApi } from '@/api/organizationSettings'
 import type { OrganizationSettings, OrganizationSettingsUpdate } from '@/api/organizationSettings'
@@ -46,11 +47,26 @@ export function useActLogo(organizationId?: number) {
 
 /** Картинка логотипа (blob: URL) — Bearer не пройдёт через обычный <img src>. */
 export function useActLogoUrl(organizationId: number | undefined, enabled: boolean) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ['organization-logo', organizationId ?? null],
-    queryFn: async () => URL.createObjectURL(await organizationSettingsApi.getLogo(organizationId)),
+    queryFn: () => organizationSettingsApi.getLogo(organizationId),
     enabled,
     staleTime: Infinity,
   })
+  const [objectUrl, setObjectUrl] = useState<string | undefined>(undefined)
+
+  useEffect(() => {
+    if (!query.data) {
+      setObjectUrl(undefined)
+      return
+    }
+    const url = URL.createObjectURL(query.data)
+    setObjectUrl(url)
+    return () => {
+      URL.revokeObjectURL(url)
+    }
+  }, [query.data])
+
+  return { ...query, data: objectUrl }
 }
 

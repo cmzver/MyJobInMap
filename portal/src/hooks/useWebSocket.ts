@@ -366,10 +366,11 @@ export function useWebSocket() {
           // Рукопожатие отвергнуто — обычно access-токен истёк, пока вкладка
           // простаивала без запросов (сервер отвечает 403 до accept, браузер код
           // не показывает). Новый токен перезапустит эффект, а с ним соединение.
-          const refreshToken = useAuthStore.getState().refreshToken
+          const tokenBefore = useAuthStore.getState().token
           refreshAccessToken().catch((error: unknown) => {
-            const sessionDead = axios.isAxiosError(error) && error.response?.status === 401
-            if (sessionDead && useAuthStore.getState().refreshToken === refreshToken) {
+            const status = axios.isAxiosError(error) ? error.response?.status : undefined
+            const sessionDead = status === 401 || status === 403
+            if (sessionDead && useAuthStore.getState().token === tokenBefore) {
               useAuthStore.getState().logout()
             } else {
               connect()

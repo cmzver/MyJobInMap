@@ -1,7 +1,9 @@
+import axios from 'axios'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import apiClient from '@/api/client'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { getCsrfToken } from '@/utils/security'
 import type { AccessRole, UserRole } from '@/types/user'
 import { normalizeRoleForAccess } from '@/types/user'
 
@@ -53,7 +55,6 @@ interface MeResponse {
 interface AuthState {
   user: AuthUser | null
   token: string | null
-  refreshToken: string | null
   isAuthenticated: boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => void
@@ -66,7 +67,6 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       user: null,
       token: null,
-      refreshToken: null,
       isAuthenticated: false,
 
       login: async (username: string, password: string) => {
@@ -103,7 +103,6 @@ export const useAuthStore = create<AuthState>()(
               organizationName: data.organization_name ?? null,
             },
             token: data.access_token,
-            refreshToken: data.refresh_token,
             isAuthenticated: true,
           })
         } catch (error) {
@@ -113,11 +112,19 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: () => {
-        set({ user: null, token: null, refreshToken: null, isAuthenticated: false })
+        const currentToken = useAuthStore.getState().token
+        const csrf = getCsrfToken()
+        set({ user: null, token: null, isAuthenticated: false })
+        const headers: Record<string, string> = {}
+        if (currentToken) headers.Authorization = `Bearer ${currentToken}`
+        if (csrf) headers['X-CSRF-Token'] = csrf
+        void axios
+          .post('/api/auth/logout', undefined, { withCredentials: true, headers })
+          .catch(() => {})
       },
 
       setUser: (user: AuthUser, token: string) => {
-        set((state) => ({ user, token, refreshToken: state.user?.id === user.id ? state.refreshToken : null, isAuthenticated: true }))
+        set({ user, token, isAuthenticated: true })
       },
 
       // Подтянуть актуальные роль/права/навигацию (например, после смены группы
@@ -152,7 +159,6 @@ export const useAuthStore = create<AuthState>()(
       partialize: (state) => ({
         user: state.user,
         token: state.token,
-        refreshToken: state.refreshToken,
         isAuthenticated: state.isAuthenticated,
       }),
     }

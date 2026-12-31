@@ -4,6 +4,9 @@
   "description": "FieldWorker - Единый портал для управления заявками (админы, диспетчеры, работники)",
   "type": "module",
   "private": true,
+  "engines": {
+    "node": ">=20 <21"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

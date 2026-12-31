@@ -581,7 +581,7 @@ export default function AddressDetailPage() {
             {address.lat && address.lon && (
               <Button size="sm"
                 variant="outline"
-                onClick={() => window.open(`https://yandex.ru/maps/?pt=${address.lon},${address.lat}&z=17`, '_blank')}
+                onClick={() => window.open(`https://yandex.ru/maps/?pt=${address.lon},${address.lat}&z=17`, '_blank', 'noopener,noreferrer')}
               >
                 <ExternalLink className="h-4 w-4 mr-2" />
                 На карте
@@ -962,7 +962,7 @@ export default function AddressDetailPage() {
                           <RowActions>
                             <IconButton
                               title="Скачать"
-                              onClick={() => window.open(addressesApi.getDocumentDownloadUrl(addressId, doc.id), '_blank')}
+                              onClick={() => window.open(addressesApi.getDocumentDownloadUrl(addressId, doc.id), '_blank', 'noopener,noreferrer')}
                             >
                               <Download className="h-3.5 w-3.5" />
                             </IconButton>

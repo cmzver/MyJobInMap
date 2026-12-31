@@ -1,5 +1,7 @@
 import { memo, useState, useRef, useEffect, useMemo, type KeyboardEvent } from 'react'
+import toast from 'react-hot-toast'
 import { cn } from '@/utils/cn'
+import { isFileWithinSizeLimit } from '@/utils/security'
 import { Send, X, Paperclip, ClipboardList, Plus } from 'lucide-react'
 import type { MessageResponse } from '@/types/chat'
 import type { Task } from '@/types/task'
@@ -178,6 +180,11 @@ function MessageInput({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (file && onUpload) {
+      if (!isFileWithinSizeLimit(file, 10)) {
+        toast.error('Размер вложения не должен превышать 10 МБ')
+        e.target.value = ''
+        return
+      }
       onUpload(file)
     }
     e.target.value = ''

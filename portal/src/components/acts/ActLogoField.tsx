@@ -3,6 +3,7 @@ import { ImagePlus, Trash2 } from 'lucide-react'
 import Button from '@/components/Button'
 import { useActLogo, useActLogoUrl } from '@/hooks/useOrganizationSettings'
 import { showApiError } from '@/utils/apiError'
+import { isFileWithinSizeLimit } from '@/utils/security'
 
 /** Логотип в шапке акта: сохраняется сразу, без кнопки «Сохранить» формы. */
 export default function ActLogoField({
@@ -36,6 +37,10 @@ export default function ActLogoField({
             const file = event.target.files?.[0]
             event.target.value = ''
             if (file) {
+              if (!isFileWithinSizeLimit(file, 10)) {
+                showApiError(null, 'Размер логотипа не должен превышать 10 МБ')
+                return
+              }
               upload.mutate(file, { onError: (error) => showApiError(error, 'Не удалось загрузить логотип') })
             }
           }}
