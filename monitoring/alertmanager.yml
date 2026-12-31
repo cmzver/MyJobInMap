@@ -1,0 +1,20 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ['alertname', 'severity']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: default-log
+
+receivers:
+  # По умолчанию — безопасный no-op приёмник.
+  # Для Telegram-уведомлений раскомментируйте telegram_configs и подставьте
+  # bot_token / chat_id (через отдельный не отслеживаемый в git файл или envsubst).
+  - name: default-log
+    # telegram_configs:
+    #   - bot_token: "<TELEGRAM_ALERT_BOT_TOKEN>"
+    #     chat_id: -1001234567890
+    #     parse_mode: HTML
+    #     send_resolved: true

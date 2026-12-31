@@ -1,0 +1,78 @@
+groups:
+  - name: fieldworker-api
+    rules:
+      - alert: FieldWorkerApiDown
+        expr: up{job="fieldworker-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "FieldWorker API недоступен"
+          description: "Prometheus не может опросить /metrics у {{ $labels.instance }} более 1 минуты."
+
+      - alert: HighHttp5xxRate
+        expr: |
+          sum(rate(http_requests_total{job="fieldworker-api",status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_requests_total{job="fieldworker-api"}[5m])), 0.001) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Высокая доля 5xx ответов API (> 5%)"
+          description: "Доля ошибок 5xx составляет {{ $value | humanizePercentage }} за последние 5 минут."
+
+      - alert: HighApiLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_request_duration_seconds_bucket{job="fieldworker-api"}[5m])) by (le)
+          ) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Деградация задержки API (p95 > 2s)"
+          description: "95-й перцентиль ответа API равен {{ $value | humanizeDuration }}."
+
+  - name: fieldworker-host
+    rules:
+      - alert: DiskSpaceLow
+        expr: |
+          (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Заполнение диска > 85% ({{ $labels.mountpoint }})"
+          description: "На разделе {{ $labels.mountpoint }} занято {{ $value | humanizePercentage }}."
+
+      - alert: DiskSpaceCritical
+        expr: |
+          (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) > 0.93
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Критически мало места на диске (> 93%)"
+          description: "На разделе {{ $labels.mountpoint }} занято {{ $value | humanizePercentage }}."
+
+      - alert: HighHostMemoryUsage
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Использование RAM хоста > 90%"
+          description: "Занято {{ $value | humanizePercentage }} оперативной памяти."
+
+      - alert: HighHostCpuUsage
+        expr: |
+          100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая загрузка CPU (> 85%)"
+          description: "Загрузка CPU держится на уровне {{ $value | printf \"%.1f\" }}% более 10 минут."

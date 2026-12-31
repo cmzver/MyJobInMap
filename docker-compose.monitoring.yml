@@ -5,23 +5,34 @@
 #   docker compose -f docker-compose.postgres.yml -f docker-compose.monitoring.yml up -d
 # Скрипт деплоя делает это автоматически по флагу -Monitoring.
 #
-# Prometheus: http://localhost:9090
-# Grafana:    http://localhost:3000 (admin/admin — поменяйте GRAFANA_PASSWORD)
-# node-exporter отдаёт метрики хоста на :9100 (наружу не публикуется).
+# ВАЖНО: Порты 9090/3000/9093 привязаны строго к 127.0.0.1 (Docker обходит UFW!).
+# Доступ с рабочей машины — через SSH-туннель:
+#   ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 user@host
+# Обязательно задайте GRAFANA_PASSWORD в корневом .env!
+
+x-monitoring-logging: &monitoring-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   # ==========================================================================
-  # Prometheus — сбор метрик
+  # Prometheus — сбор метрик и оценка правил алертинга
   # ==========================================================================
   prometheus:
     image: prom/prometheus:v2.51.0
     container_name: fieldworker-prometheus
     restart: unless-stopped
+    logging: *monitoring-logging
+    mem_limit: 512m
+    cpus: 1.0
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.retention.time=30d'
@@ -30,12 +41,34 @@ services:
       - server
 
   # ==========================================================================
+  # Alertmanager — маршрутизация алертов (Telegram / webhook)
+  # ==========================================================================
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: fieldworker-alertmanager
+    restart: unless-stopped
+    logging: *monitoring-logging
+    mem_limit: 128m
+    cpus: 0.5
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+
+  # ==========================================================================
   # node-exporter — метрики хоста (CPU/RAM/диск/сеть)
   # ==========================================================================
   node-exporter:
     image: prom/node-exporter:v1.8.2
     container_name: fieldworker-node-exporter
     restart: unless-stopped
+    logging: *monitoring-logging
+    mem_limit: 128m
+    cpus: 0.5
     command:
       - '--path.procfs=/host/proc'
       - '--path.sysfs=/host/sys'
@@ -54,9 +87,12 @@ services:
     image: grafana/grafana:10.4.0
     container_name: fieldworker-grafana
     restart: unless-stopped
+    logging: *monitoring-logging
+    mem_limit: 512m
+    cpus: 1.0
     environment:
       - GF_SECURITY_ADMIN_USER=${GRAFANA_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
@@ -64,10 +100,11 @@ services:
       - ./monitoring/grafana/provisioning/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
 
 volumes:
   prometheus_data:
+  alertmanager_data:
   grafana_data:

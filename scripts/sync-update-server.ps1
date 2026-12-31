@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Server = $null,
 
     [string]$LocalPath = $null,
@@ -825,6 +825,12 @@ try {
         $excludePatterns = @(
             ".git"
             ".env"
+            "server/.env"
+            "bot/.env"
+            "portal/.env.local"
+            "server/firebase-service-account.json"
+            "app/google-services.json"
+            "deploy/wireguard/wg-intercom.conf"
             "venv"
             "node_modules"
             "__pycache__"

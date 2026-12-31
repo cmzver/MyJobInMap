@@ -11,11 +11,6 @@
     # Reject secret/configuration paths before API routing or SPA fallback.
     @sensitive path_regexp sensitive (?i)(^|/)([.]env[^/]*|[.]git|[.]svn|[.]hg|[.]DS_Store)(/|$)
 
-    # Лимит размера запроса (аналог nginx client_max_body_size)
-    request_body {
-        max_size 20MB
-    }
-
     # Keep the secret-path response ahead of all routing and SPA rewrites.
     route {
         respond @sensitive "Not found" 404
@@ -73,8 +68,23 @@
             reverse_proxy localhost:8001
         }
 
-        # API — проксирование на FastAPI (работает на хосте)
+        # Загрузка APK (до 100 МБ) — увеличенный лимит тела только на этот маршрут
+        handle /api/updates/upload {
+            request_body {
+                max_size 110MB
+            }
+            reverse_proxy localhost:8001 {
+                header_up X-Real-IP {remote_host}
+                header_up X-Forwarded-For {remote_host}
+                header_up X-Forwarded-Proto {scheme}
+            }
+        }
+
+        # API — проксирование на FastAPI (работает на хосте), лимит 20 МБ
         handle /api/* {
+            request_body {
+                max_size 20MB
+            }
             reverse_proxy localhost:8001 {
                 header_up X-Real-IP {remote_host}
                 header_up X-Forwarded-For {remote_host}
@@ -91,6 +101,8 @@
         X-XSS-Protection "1; mode=block"
         Referrer-Policy strict-origin-when-cross-origin
         Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(self), payment=()"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://tiles.api-maps.yandex.ru https://*.maps.yandex.net; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
         -Server
     }
 
