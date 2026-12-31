@@ -18,24 +18,29 @@
 -dontwarn retrofit2.**
 -keep class retrofit2.** { *; }
 
-# ==================== Gson ====================
--dontwarn sun.misc.**
--keep class com.google.gson.** { *; }
--keep class * extends com.google.gson.TypeAdapter
--keep class * extends com.google.gson.TypeAdapterFactory
--keep class * extends com.google.gson.JsonSerializer
--keep class * extends com.google.gson.JsonDeserializer
-
-# Preserve @SerializedName fields
--keepclassmembers,allowobfuscation class * {
-    @com.google.gson.annotations.SerializedName <fields>;
+# ==================== kotlinx.serialization ====================
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
 }
-
-# Keep DTOs (used by Gson reflection)
--keep class com.fieldworker.data.dto.** { *; }
-
-# Keep domain models (may be serialized)
--keep class com.fieldworker.domain.model.** { *; }
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.fieldworker.data.dto.**$$serializer { *; }
+-keep,includedescriptorclasses class com.fieldworker.data.remote.generated.**$$serializer { *; }
+-keepclassmembers class com.fieldworker.data.dto.** {
+    *** Companion;
+}
+-keepclassmembers class com.fieldworker.data.remote.generated.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.fieldworker.data.dto.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclasseswithmembers class com.fieldworker.data.remote.generated.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # ==================== OkHttp ====================
 -dontwarn okhttp3.**

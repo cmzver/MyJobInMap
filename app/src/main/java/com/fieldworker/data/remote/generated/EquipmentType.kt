@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
 
 
 /**
- * ���� ������������
+ * Типы оборудования.
  *
  * Values: CAMERA,DVR,INTERCOM_PANEL,INTERCOM_HANDSET,SENSOR,CONTROLLER,READER,LOCK,SWITCH,ROUTER,UPS,OTHER
  */

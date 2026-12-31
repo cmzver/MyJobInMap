@@ -31,11 +31,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * �������� �������
+ * Создание системы.
  *
- * @param systemType ��� �������
+ * @param systemType Тип системы
  * @param name 
- * @param status ������ �������
+ * @param status Статус системы
  * @param contractNumber 
  * @param serviceStartDate 
  * @param serviceEndDate 
@@ -46,14 +46,14 @@ import kotlinx.serialization.Contextual
 
 data class AddressSystemCreate (
 
-    /* ��� ������� */
+    /* Тип системы */
     @Contextual @SerialName(value = "system_type")
     val systemType: SystemType,
 
     @SerialName(value = "name")
     val name: kotlin.String,
 
-    /* ������ ������� */
+    /* Статус системы */
     @Contextual @SerialName(value = "status")
     val status: SystemStatus? = null,
 

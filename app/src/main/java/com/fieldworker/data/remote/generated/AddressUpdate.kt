@@ -29,7 +29,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ���������� ������ (��� ���� �����������)
+ * Обновление адреса (все поля опциональны).
  *
  * @param address 
  * @param city 

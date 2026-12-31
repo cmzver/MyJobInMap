@@ -30,7 +30,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ������ ������� � ����������
+ * Список адресов с пагинацией.
  *
  * @param items 
  * @param total 

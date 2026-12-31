@@ -139,9 +139,10 @@ class UpdateViewModel @Inject constructor(
         val versionName = pendingUpdate?.versionName
         // Размер из проверки — чтобы «0 из 19,7 МБ» было видно до первых байт
         val expectedBytes = pendingUpdate?.fileSize ?: 0L
+        val expectedSha256 = pendingUpdate?.sha256
         downloadJob = viewModelScope.launch {
             _updateState.value = UpdateState.Downloading(versionName, 0, expectedBytes)
-            updateRepository.downloadUpdate { progress ->
+            updateRepository.downloadUpdate(expectedSha256 = expectedSha256) { progress ->
                 _updateState.value = UpdateState.Downloading(
                     versionName = versionName,
                     downloadedBytes = progress.downloadedBytes,

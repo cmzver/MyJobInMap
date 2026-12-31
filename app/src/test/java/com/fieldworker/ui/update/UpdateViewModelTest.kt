@@ -131,8 +131,8 @@ class UpdateViewModelTest {
             viewModel.updateState.collect { seen += it }
         }
         val apk = java.io.File.createTempFile("update", ".apk")
-        coEvery { updateRepository.downloadUpdate(any()) } coAnswers {
-            val onProgress = firstArg<(com.fieldworker.data.repository.DownloadProgress) -> Unit>()
+        coEvery { updateRepository.downloadUpdate(any(), any()) } coAnswers {
+            val onProgress = secondArg<(com.fieldworker.data.repository.DownloadProgress) -> Unit>()
             onProgress(com.fieldworker.data.repository.DownloadProgress(7_654_604, 20_686_819))
             onProgress(com.fieldworker.data.repository.DownloadProgress(20_686_819, 20_686_819))
             Result.success(apk)
@@ -152,7 +152,7 @@ class UpdateViewModelTest {
     @Test
     fun `failed download can be retried from the banner`() = runTest {
         val viewModel = createViewModel()
-        coEvery { updateRepository.downloadUpdate(any()) } returns Result.failure(java.io.IOException("boom"))
+        coEvery { updateRepository.downloadUpdate(any(), any()) } returns Result.failure(java.io.IOException("boom"))
 
         viewModel.startDownload()
         advanceUntilIdle()

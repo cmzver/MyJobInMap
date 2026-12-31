@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
 
 
 /**
- * ������� ������
+ * Статусы систем.
  *
  * Values: ACTIVE,MAINTENANCE,DISABLED
  */

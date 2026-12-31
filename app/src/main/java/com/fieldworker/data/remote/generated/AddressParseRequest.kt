@@ -29,7 +29,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ������ �� ������� ������
+ * Запрос на слияние адресов.
  *
  * @param address 
  */

@@ -229,4 +229,32 @@ class UpdateRepositoryTest {
         assertTrue(newApk.exists())
         assertEquals(512L, newApk.length())
     }
+
+    @Test
+    fun `downloadUpdate verifies matching SHA-256 checksum`() = runTest {
+        val apkContent = "valid-apk-payload".toByteArray()
+        val expectedHash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(apkContent)
+            .joinToString("") { "%02x".format(it) }
+        val body = apkContent.toResponseBody("application/vnd.android.package-archive".toMediaType())
+        coEvery { authApi.downloadUpdate() } returns Response.success(body)
+
+        val result = repository.downloadUpdate(expectedSha256 = expectedHash)
+
+        assertTrue(result.isSuccess)
+        assertTrue(result.getOrNull()!!.exists())
+    }
+
+    @Test
+    fun `downloadUpdate rejects and deletes APK on SHA-256 mismatch`() = runTest {
+        val apkContent = "tampered-apk-payload".toByteArray()
+        val body = apkContent.toResponseBody("application/vnd.android.package-archive".toMediaType())
+        coEvery { authApi.downloadUpdate() } returns Response.success(body)
+
+        val result = repository.downloadUpdate(expectedSha256 = "0".repeat(64))
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is SecurityException)
+        assertFalse(File(cacheDir, "updates/update.apk").exists())
+    }
 }

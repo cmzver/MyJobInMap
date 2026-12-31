@@ -30,15 +30,15 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * �������� ��������
+ * Создание контакта.
  *
  * @param name 
- * @param contactType ��� ��������
- * @param position ���������
+ * @param contactType Тип контакта
+ * @param position Должность
  * @param phone 
  * @param email 
  * @param notes 
- * @param isPrimary �������� �������
+ * @param isPrimary Основной контакт
  */
 @Serializable
 
@@ -47,11 +47,11 @@ data class AddressContactCreate (
     @SerialName(value = "name")
     val name: kotlin.String,
 
-    /* ��� �������� */
+    /* Тип контакта */
     @Contextual @SerialName(value = "contact_type")
     val contactType: ContactType? = null,
 
-    /* ��������� */
+    /* Должность */
     @SerialName(value = "position")
     val position: kotlin.String? = null,
 
@@ -64,7 +64,7 @@ data class AddressContactCreate (
     @SerialName(value = "notes")
     val notes: kotlin.String? = null,
 
-    /* �������� ������� */
+    /* Основной контакт */
     @SerialName(value = "is_primary")
     val isPrimary: kotlin.Boolean? = false
 

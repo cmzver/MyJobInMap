@@ -25,10 +25,16 @@ class RetryInterceptor @Inject constructor() : Interceptor {
         private const val TAG = "RetryInterceptor"
         private const val MAX_RETRIES = 2
         private const val INITIAL_DELAY_MS = 1000L
+        private val IDEMPOTENT_METHODS = setOf("GET", "HEAD", "OPTIONS", "PUT", "DELETE")
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        val canRetry = request.method.uppercase() in IDEMPOTENT_METHODS ||
+            !request.header("Idempotency-Key").isNullOrBlank()
+        if (!canRetry) {
+            return chain.proceed(request)
+        }
         var lastException: IOException? = null
 
         repeat(MAX_RETRIES) { attempt ->

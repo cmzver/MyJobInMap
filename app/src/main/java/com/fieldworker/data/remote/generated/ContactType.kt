@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
 
 
 /**
- * ���� ���������
+ * Типы контактов.
  *
  * Values: CHAIRMAN,ELDER,MANAGEMENT,CONCIERGE,OTHER
  */

@@ -36,23 +36,25 @@ class AppPreferences @Inject constructor(
      * При ошибке инициализации (старые устройства, повреждённые ключи) —
      * fallback на обычные SharedPreferences.
      */
-    private val securePrefs: SharedPreferences = try {
+    private val secureStoragePair: Pair<SharedPreferences, Boolean> = try {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
-        EncryptedSharedPreferences.create(
+        val encrypted = EncryptedSharedPreferences.create(
             context,
             SECURE_PREFS_NAME,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
+        encrypted to true
     } catch (e: Throwable) {
         Log.e("AppPreferences", "Failed to create EncryptedSharedPreferences, using fallback", e)
-        context.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+        context.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE) to false
     }
 
-    private val secureStorageAvailable: Boolean = securePrefs !== prefs
+    private val securePrefs: SharedPreferences = secureStoragePair.first
+    private val secureStorageAvailable: Boolean = secureStoragePair.second
     
     init {
         // Миграция: перенести токены из обычного хранилища в зашифрованное

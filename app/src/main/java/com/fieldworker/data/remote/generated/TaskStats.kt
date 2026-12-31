@@ -29,7 +29,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ���������� ������ �� ������
+ * Статистика заявок по адресу.
  *
  * @param total 
  * @param new 

@@ -5,6 +5,7 @@ import io.mockk.mockk
 import okhttp3.Interceptor
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
@@ -71,6 +72,33 @@ class RetryInterceptorTest {
 
         // Then
         assertEquals(404, response.code)
+    }
+
+    @Test
+    fun `non-idempotent POST without Idempotency-Key does not retry on 500`() {
+        val request = Request.Builder()
+            .url("https://example.com/api/tasks")
+            .post("{}".toRequestBody())
+            .build()
+        val response500 = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(500)
+            .message("Server Error")
+            .body("{}".toResponseBody())
+            .build()
+        var calls = 0
+        val chain = mockk<Interceptor.Chain> {
+            every { request() } returns request
+            every { proceed(any()) } answers {
+                calls++
+                response500
+            }
+        }
+
+        val response = retryInterceptor.intercept(chain)
+        assertEquals(500, response.code)
+        assertEquals(1, calls)
     }
 
     private fun mockChain(responseCode: Int): Interceptor.Chain {

@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
 
 
 /**
- * ���� ������ �� ������������
+ * Типы систем на объекте.
  *
  * Values: VIDEO_SURVEILLANCE,INTERCOM,FIRE_PROTECTION,ACCESS_CONTROL,FIRE_ALARM,OTHER
  */

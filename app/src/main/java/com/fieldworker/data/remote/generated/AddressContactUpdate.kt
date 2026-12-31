@@ -30,7 +30,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ���������� ��������
+ * Обновление контакта.
  *
  * @param contactType 
  * @param name 

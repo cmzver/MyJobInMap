@@ -62,7 +62,7 @@ class FieldWorkerApplication : Application(), Configuration.Provider, ImageLoade
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
-            .setMinimumLoggingLevel(android.util.Log.DEBUG)
+            .setMinimumLoggingLevel(if (BuildConfig.DEBUG) Log.DEBUG else Log.WARN)
             .build()
     
     override fun onCreate() {

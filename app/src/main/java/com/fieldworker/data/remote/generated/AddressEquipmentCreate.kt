@@ -31,25 +31,25 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * �������� ������������
+ * Создание оборудования.
  *
- * @param equipmentType ��� ������������
+ * @param equipmentType Тип оборудования
  * @param name 
  * @param model 
  * @param serialNumber 
- * @param quantity ����������
+ * @param quantity Количество
  * @param location 
  * @param installDate 
  * @param warrantyUntil 
- * @param status ������
+ * @param status Статус
  * @param notes 
- * @param systemId ID ��������� �������
+ * @param systemId ID связанной системы
  */
 @Serializable
 
 data class AddressEquipmentCreate (
 
-    /* ��� ������������ */
+    /* Тип оборудования */
     @Contextual @SerialName(value = "equipment_type")
     val equipmentType: EquipmentType,
 
@@ -62,7 +62,7 @@ data class AddressEquipmentCreate (
     @SerialName(value = "serial_number")
     val serialNumber: kotlin.String? = null,
 
-    /* ���������� */
+    /* Количество */
     @SerialName(value = "quantity")
     val quantity: kotlin.Long? = 1,
 
@@ -75,14 +75,14 @@ data class AddressEquipmentCreate (
     @SerialName(value = "warranty_until")
     val warrantyUntil: kotlin.String? = null,
 
-    /* ������ */
+    /* Статус */
     @Contextual @SerialName(value = "status")
     val status: EquipmentStatus? = null,
 
     @SerialName(value = "notes")
     val notes: kotlin.String? = null,
 
-    /* ID ��������� ������� */
+    /* ID связанной системы */
     @SerialName(value = "system_id")
     val systemId: kotlin.Long? = null
 

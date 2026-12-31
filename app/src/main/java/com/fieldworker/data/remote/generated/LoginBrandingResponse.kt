@@ -29,7 +29,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ��������� ��������� ��������� � ����� ��������� ��� ������ �����.
+ * Публичные настройки брендинга и контактов поддержки для экрана входа.
  *
  * @param appName 
  * @param productLabel 

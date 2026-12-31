@@ -31,15 +31,15 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ����� � ��������
+ * Ответ с системой.
  *
- * @param systemType ��� �������
+ * @param systemType Тип системы
  * @param name 
  * @param id 
  * @param addressId 
  * @param createdAt 
  * @param updatedAt 
- * @param status ������ �������
+ * @param status Статус системы
  * @param contractNumber 
  * @param serviceStartDate 
  * @param serviceEndDate 
@@ -50,7 +50,7 @@ import kotlinx.serialization.Contextual
 
 data class AddressSystemResponse (
 
-    /* ��� ������� */
+    /* Тип системы */
     @Contextual @SerialName(value = "system_type")
     val systemType: SystemType,
 
@@ -69,7 +69,7 @@ data class AddressSystemResponse (
     @SerialName(value = "updated_at")
     val updatedAt: kotlin.String,
 
-    /* ������ ������� */
+    /* Статус системы */
     @Contextual @SerialName(value = "status")
     val status: SystemStatus? = null,
 

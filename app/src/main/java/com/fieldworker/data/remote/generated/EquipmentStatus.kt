@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
 
 
 /**
- * ������� ������������
+ * Статусы оборудования.
  *
  * Values: WORKING,FAULTY,DISMANTLED
  */

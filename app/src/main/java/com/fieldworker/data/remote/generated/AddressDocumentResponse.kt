@@ -30,7 +30,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ����� � ����������
+ * Ответ с документом.
  *
  * @param id 
  * @param addressId 

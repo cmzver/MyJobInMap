@@ -35,7 +35,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ������ �������� �������
+ * Полная карточка объекта.
  *
  * @param id 
  * @param address 

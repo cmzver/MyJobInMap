@@ -29,7 +29,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ���������� ����� ��� ������������
+ * Упрощённый адрес для автодополнения.
  *
  * @param id 
  * @param address 

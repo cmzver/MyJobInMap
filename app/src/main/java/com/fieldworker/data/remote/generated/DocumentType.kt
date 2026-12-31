@@ -29,7 +29,7 @@ import kotlinx.serialization.Serializable
 
 
 /**
- * ���� ����������
+ * Типы документов.
  *
  * Values: CONTRACT,ESTIMATE,ACT,SCHEME,PASSPORT,OTHER
  */

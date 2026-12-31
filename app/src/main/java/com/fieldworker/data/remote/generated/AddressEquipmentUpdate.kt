@@ -31,7 +31,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ���������� ������������
+ * Обновление оборудования.
  *
  * @param equipmentType 
  * @param name 

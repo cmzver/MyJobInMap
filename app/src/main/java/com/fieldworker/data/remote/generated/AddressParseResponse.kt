@@ -29,7 +29,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Contextual
 
 /**
- * ��������� �������� ������
+ * Результат слияния адресов.
  *
  * @param city 
  * @param street 

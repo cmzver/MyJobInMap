@@ -38,6 +38,7 @@ import kotlinx.serialization.Contextual
  * @param releaseNotes Описание изменений
  * @param isMandatory Обязательное обновление
  * @param fileSize Размер APK файла в байтах
+ * @param sha256 SHA-256 контрольная сумма APK (hex)
  */
 @Serializable
 
@@ -69,7 +70,11 @@ data class AppUpdateInfo (
 
     /* Размер APK файла в байтах */
     @SerialName(value = "file_size")
-    val fileSize: kotlin.Long? = null
+    val fileSize: kotlin.Long? = null,
+
+    /* SHA-256 контрольная сумма APK (hex) */
+    @SerialName(value = "sha256")
+    val sha256: kotlin.String? = null
 
 ) {
 
