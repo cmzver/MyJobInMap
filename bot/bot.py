@@ -5,16 +5,18 @@ Telegram-бот диспетчер заявок для FieldWorker.
 и создания заявок. Вся логика парсинга находится на сервере.
 
 Поддержка автоназначения: бот в группе "заявки Иванов" автоматически
-назначает заявки пользователю ivanov. Маппинг задаётся через
+назначает заявки пользователю ivanov. Маппинг задаётся на сервере или через
 переменную окружения GROUP_WORKER_MAP (JSON).
 """
 
 import asyncio
+from collections import OrderedDict, deque
 import hashlib
 import json
 import logging
 import os
 import re
+import signal
 import threading
 import time
 
@@ -24,24 +26,61 @@ from telegram import Update
 from telegram.error import Conflict, NetworkError
 from telegram.ext import (
     ApplicationBuilder,
+    CommandHandler,
     ContextTypes,
     MessageHandler,
-    CommandHandler,
     filters,
 )
 
 # Загружаем переменные окружения из .env
 load_dotenv()
 
+
+def _parse_int_env(name: str, default: int, *, minimum: int = 1) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value >= minimum else default
+    except ValueError:
+        logging.warning("Некорректное число %s=%r, используется %d", name, raw, default)
+        return default
+
+
+def _parse_int_set_env(name: str) -> set[int]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return set()
+    result: set[int] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            result.add(int(token))
+        except ValueError:
+            logging.warning("Пропущен некорректный ID в %s: %r", name, token)
+    return result
+
+
 # ============== КОНФИГУРАЦИЯ ==============
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
-API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8001")
-API_TOKEN = os.getenv("API_TOKEN", "")
-API_USERNAME = os.getenv("API_USERNAME", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
+API_TOKEN = os.getenv("API_TOKEN", "").strip()
+API_USERNAME = os.getenv("API_USERNAME", "").strip()
 API_PASSWORD = os.getenv("API_PASSWORD", "")
 API_TOKEN_LOCK = threading.Lock()
-# Минимальная длина сообщения для обработки
-MIN_MESSAGE_LENGTH = int(os.getenv("MIN_MESSAGE_LENGTH", "20"))
+
+# Белые списки доступа (через запятую в .env)
+ALLOWED_CHAT_IDS: set[int] = _parse_int_set_env("ALLOWED_CHAT_IDS")
+ADMIN_USER_IDS: set[int] = _parse_int_set_env("ADMIN_USER_IDS")
+
+# Ограничения сообщений и антифлуд
+MIN_MESSAGE_LENGTH = _parse_int_env("MIN_MESSAGE_LENGTH", 20, minimum=1)
+MAX_MESSAGE_LENGTH = _parse_int_env("MAX_MESSAGE_LENGTH", 4000, minimum=100)
+BOT_RATE_LIMIT_CALLS = _parse_int_env("BOT_RATE_LIMIT_CALLS", 15, minimum=1)
+BOT_RATE_LIMIT_WINDOW = _parse_int_env("BOT_RATE_LIMIT_WINDOW", 60, minimum=5)
 
 # Маппинг "подстрока названия группы" → "username работника"
 # Загружается из серверного API, с фолбэком на env-переменную GROUP_WORKER_MAP
@@ -49,24 +88,57 @@ _group_worker_raw = os.getenv("GROUP_WORKER_MAP", "")
 _ENV_GROUP_WORKER_MAP: dict[str, str] = {}
 if _group_worker_raw:
     try:
-        _ENV_GROUP_WORKER_MAP = {
-            k.lower().strip(): v.strip()
-            for k, v in json.loads(_group_worker_raw).items()
-        }
+        parsed_map = json.loads(_group_worker_raw)
+        if isinstance(parsed_map, dict):
+            _ENV_GROUP_WORKER_MAP = {
+                str(k).lower().strip(): str(v).strip()
+                for k, v in parsed_map.items()
+                if str(k).strip() and str(v).strip()
+            }
+        else:
+            logging.warning("GROUP_WORKER_MAP должен быть JSON-объектом, маппинг пуст")
     except (json.JSONDecodeError, AttributeError) as exc:
-        logging.warning(f"GROUP_WORKER_MAP — невалидный JSON, маппинг пуст: {exc}")
+        logging.warning("GROUP_WORKER_MAP — невалидный JSON, маппинг пуст: %s", exc)
 
 # Кэш маппинга, загруженного с сервера
+_SETTINGS_LOCK = threading.Lock()
 _CACHED_BOT_SETTINGS: dict = {}
 _CACHE_TIMESTAMP: float = 0.0
-CACHE_TTL_SECONDS = int(os.getenv("BOT_CACHE_TTL", "300"))  # 5 минут
+CACHE_TTL_SECONDS = _parse_int_env("BOT_CACHE_TTL", 300, minimum=10)
+
+# Переиспользуемая HTTP-сессия (keep-alive + пул соединений)
+_HTTP_SESSION = requests.Session()
+_STOP_EVENT = threading.Event()
 # ==========================================
 
-# Настройка логирования
-logging.basicConfig(
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO
-)
+
+def _configure_logging() -> None:
+    log_format = os.getenv("LOG_FORMAT", "text").strip().lower()
+    if log_format == "json":
+        class _JsonFormatter(logging.Formatter):
+            def format(self, record: logging.LogRecord) -> str:
+                payload = {
+                    "timestamp": self.formatTime(record, self.datefmt),
+                    "level": record.levelname,
+                    "logger": record.name,
+                    "message": record.getMessage(),
+                }
+                if record.exc_info:
+                    payload["exception"] = self.formatException(record.exc_info)
+                return json.dumps(payload, ensure_ascii=False)
+
+        handler = logging.StreamHandler()
+        handler.setFormatter(_JsonFormatter())
+        logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+    else:
+        logging.basicConfig(
+            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            level=logging.INFO,
+            force=True,
+        )
+
+
+_configure_logging()
 # httpx на INFO пишет URL каждого запроса — а в URL Bot API токен бота.
 # Плюс getUpdates раз в 10 секунд забивал лог.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -90,12 +162,63 @@ for _handler in logging.getLogger().handlers:
     _handler.addFilter(_BootstrapNoiseFilter())
 
 
+class _SlidingWindowRateLimiter:
+    """Потокобезопасный лимитер частоты сообщений на ключ (chat_id / user_id)."""
+
+    def __init__(self, max_calls: int, window_seconds: int, max_keys: int = 2000):
+        self.max_calls = max_calls
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self._lock = threading.Lock()
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def allow(self, key: str, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - self.window_seconds
+        with self._lock:
+            bucket = self._hits.get(key)
+            if bucket is None:
+                bucket = deque()
+                self._hits[key] = bucket
+            else:
+                self._hits.move_to_end(key)
+
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+
+            if len(bucket) >= self.max_calls:
+                return False
+
+            bucket.append(ts)
+            while len(self._hits) > self.max_keys:
+                self._hits.popitem(last=False)
+            return True
+
+
+_RATE_LIMITER = _SlidingWindowRateLimiter(
+    max_calls=BOT_RATE_LIMIT_CALLS,
+    window_seconds=BOT_RATE_LIMIT_WINDOW,
+)
+
+
+def is_chat_allowed(chat_id: int | None) -> bool:
+    """Разрешён ли чат для приёма заявок. Если ALLOWED_CHAT_IDS пуст — разрешено всем."""
+    if not ALLOWED_CHAT_IDS:
+        return True
+    return chat_id in ALLOWED_CHAT_IDS
+
+
+def is_admin_user(user_id: int | None) -> bool:
+    """Разрешён ли пользователь для административных команд (/status)."""
+    return user_id is not None and user_id in ADMIN_USER_IDS
+
+
 def _login_for_token() -> str:
     if not API_USERNAME or not API_PASSWORD:
         return ""
 
     try:
-        response = requests.post(
+        response = _HTTP_SESSION.post(
             f"{API_BASE_URL}/api/auth/login",
             data={"username": API_USERNAME, "password": API_PASSWORD},
             timeout=10,
@@ -108,19 +231,17 @@ def _login_for_token() -> str:
             return ""
         return token
     except requests.exceptions.RequestException as exc:
-        logger.error(f"API login failed: {exc}")
+        logger.error("API login failed: %s", type(exc).__name__)
         return ""
 
 
 def get_api_token(force_refresh: bool = False) -> str:
     global API_TOKEN
-    if API_TOKEN and not force_refresh:
-        return API_TOKEN
-    if not API_USERNAME or not API_PASSWORD:
-        return ""
     with API_TOKEN_LOCK:
         if API_TOKEN and not force_refresh:
             return API_TOKEN
+        if not API_USERNAME or not API_PASSWORD:
+            return API_TOKEN if not force_refresh else ""
         token = _login_for_token()
         if token:
             API_TOKEN = token
@@ -138,10 +259,6 @@ def _api_request(method: str, path: str, **kwargs) -> requests.Response | None:
     """
     Запрос к API с авторизацией и одной повторной попыткой при 401
     (токен мог истечь — обновляем и повторяем).
-
-    Returns:
-        requests.Response, либо None если учётные данные не настроены.
-        Сетевые исключения requests пробрасываются — обрабатывает вызывающий.
     """
     kwargs.setdefault("timeout", 10)
     url = f"{API_BASE_URL}{path}"
@@ -149,12 +266,12 @@ def _api_request(method: str, path: str, **kwargs) -> requests.Response | None:
     headers = get_api_headers()
     if not headers:
         return None
-    resp = requests.request(method, url, headers=headers, **kwargs)
+    resp = _HTTP_SESSION.request(method, url, headers=headers, **kwargs)
     if resp.status_code == 401:
         headers = get_api_headers(force_refresh=True)
         if not headers:
             return None
-        resp = requests.request(method, url, headers=headers, **kwargs)
+        resp = _HTTP_SESSION.request(method, url, headers=headers, **kwargs)
     return resp
 
 
@@ -167,8 +284,9 @@ def _fetch_bot_settings() -> dict:
     global _CACHED_BOT_SETTINGS, _CACHE_TIMESTAMP
 
     now = time.time()
-    if _CACHED_BOT_SETTINGS and (now - _CACHE_TIMESTAMP) < CACHE_TTL_SECONDS:
-        return _CACHED_BOT_SETTINGS
+    with _SETTINGS_LOCK:
+        if _CACHED_BOT_SETTINGS and (now - _CACHE_TIMESTAMP) < CACHE_TTL_SECONDS:
+            return dict(_CACHED_BOT_SETTINGS)
 
     try:
         resp = _api_request("GET", "/api/public/telegram-bot/mappings")
@@ -176,27 +294,34 @@ def _fetch_bot_settings() -> dict:
             raise RuntimeError("No auth headers")
         resp.raise_for_status()
         data = resp.json()
-        _CACHED_BOT_SETTINGS = data
-        _CACHE_TIMESTAMP = now
-        logger.debug(f"Настройки бота обновлены из сервера: {len(data.get('mappings', {}))} маппингов")
-        return data
+        with _SETTINGS_LOCK:
+            _CACHED_BOT_SETTINGS = data
+            _CACHE_TIMESTAMP = now
+        logger.debug(
+            "Настройки бота обновлены с сервера: %d маппингов",
+            len(data.get("mappings", {})),
+        )
+        return dict(data)
     except Exception as exc:
-        logger.warning(f"Не удалось загрузить настройки бота с сервера: {exc}")
-        # Если кэш есть — используем
-        if _CACHED_BOT_SETTINGS:
-            return _CACHED_BOT_SETTINGS
-        # Фолбэк на env
+        logger.warning(
+            "Не удалось загрузить настройки бота с сервера: %s", type(exc).__name__
+        )
+        with _SETTINGS_LOCK:
+            if _CACHED_BOT_SETTINGS:
+                return dict(_CACHED_BOT_SETTINGS)
         return {"enabled": True, "mappings": _ENV_GROUP_WORKER_MAP, "dedup_enabled": True}
 
 
 def get_group_worker_map() -> dict[str, str]:
     """Получить текущий маппинг группа → работник (из сервера или env)."""
-    settings = _fetch_bot_settings()
-    return settings.get("mappings", _ENV_GROUP_WORKER_MAP)
+    bot_settings = _fetch_bot_settings()
+    return bot_settings.get("mappings", _ENV_GROUP_WORKER_MAP)
 
 
-# Кэш уже отправленных групп (chat_id → title), чтобы не слать повторно
-_REPORTED_GROUPS: dict[int, str] = {}
+# Ограниченный LRU-кэш уже отправленных групп (chat_id → title)
+_GROUPS_LOCK = threading.Lock()
+_MAX_REPORTED_GROUPS = 500
+_REPORTED_GROUPS: OrderedDict[int, str] = OrderedDict()
 
 
 def _report_group(chat_id: int, title: str) -> None:
@@ -204,8 +329,10 @@ def _report_group(chat_id: int, title: str) -> None:
     Сообщить серверу о группе, в которой бот находится.
     Отправляет только если группа новая или название изменилось.
     """
-    if _REPORTED_GROUPS.get(chat_id) == title:
-        return
+    with _GROUPS_LOCK:
+        if _REPORTED_GROUPS.get(chat_id) == title:
+            _REPORTED_GROUPS.move_to_end(chat_id)
+            return
     try:
         resp = _api_request(
             "POST",
@@ -214,10 +341,14 @@ def _report_group(chat_id: int, title: str) -> None:
             timeout=5,
         )
         if resp is not None and resp.ok:
-            _REPORTED_GROUPS[chat_id] = title
-            logger.debug(f"Группа зарегистрирована: {title} ({chat_id})")
+            with _GROUPS_LOCK:
+                _REPORTED_GROUPS[chat_id] = title
+                _REPORTED_GROUPS.move_to_end(chat_id)
+                while len(_REPORTED_GROUPS) > _MAX_REPORTED_GROUPS:
+                    _REPORTED_GROUPS.popitem(last=False)
+            logger.debug("Группа зарегистрирована: chat_id=%s", chat_id)
     except Exception as exc:
-        logger.debug(f"Не удалось зарегистрировать группу: {exc}")
+        logger.debug("Не удалось зарегистрировать группу: %s", type(exc).__name__)
 
 
 # Маркеры, с которых начинаются ответы самого бота — такие сообщения игнорируем
@@ -229,7 +360,7 @@ def is_potential_task(text: str) -> bool:
     Быстрая проверка, похоже ли сообщение на заявку.
     Не парсит — только проверяет наличие ключевых признаков.
     """
-    if len(text) < MIN_MESSAGE_LENGTH:
+    if len(text) < MIN_MESSAGE_LENGTH or len(text) > MAX_MESSAGE_LENGTH:
         return False
 
     stripped = text.strip()
@@ -237,7 +368,7 @@ def is_potential_task(text: str) -> bool:
     # Игнорируем сообщения, которые выглядят как ответы бота
     if stripped.startswith(_BOT_REPLY_PREFIXES):
         return False
-    
+
     text_lower = text.lower()
 
     # Внешний номер диспетчерской (№123456) — где угодно в тексте,
@@ -267,7 +398,6 @@ def resolve_worker_username(chat_title: str | None) -> str | None:
     """
     Определяет username работника по названию Telegram-группы.
     Ищет совпадение ключей маппинга как подстрок в названии чата.
-    Маппинг загружается с сервера (с кэшем) или из env.
     """
     if not chat_title:
         return None
@@ -281,17 +411,18 @@ def resolve_worker_username(chat_title: str | None) -> str | None:
     return None
 
 
-def send_to_server(text: str, sender: str, assigned_username: str | None = None) -> dict:
+def send_to_server(
+    text: str,
+    sender: str,
+    assigned_username: str | None = None,
+) -> dict:
     """
     Отправляет текст на сервер для парсинга и создания заявки.
-    
-    Returns:
-        Словарь с ответом сервера или информацией об ошибке.
     """
     payload = {
-        "text": text,
+        "text": text[:MAX_MESSAGE_LENGTH],
         "source": "telegram",
-        "sender": sender
+        "sender": sender,
     }
     if assigned_username:
         payload["assigned_username"] = assigned_username
@@ -303,31 +434,35 @@ def send_to_server(text: str, sender: str, assigned_username: str | None = None)
         )
         if response is None:
             logger.error("API token is not configured for bot and API credentials are missing")
-            return {"success": False, "error": "API token is not configured"}
+            return {"success": False, "error": "Бот не авторизован на сервере"}
         response.raise_for_status()
         return response.json()
     except requests.exceptions.ConnectionError:
-        logger.error(f"Не удалось подключиться к серверу: {API_BASE_URL}")
+        logger.error("Не удалось подключиться к API серверу")
         return {"success": False, "error": "Сервер недоступен"}
     except requests.exceptions.Timeout:
         logger.error("Таймаут при отправке заявки")
         return {"success": False, "error": "Таймаут сервера"}
-    except requests.exceptions.HTTPError as e:
-        logger.error(f"HTTP ошибка: {e}")
+    except requests.exceptions.HTTPError as exc:
+        logger.error("HTTP ошибка при отправке заявки: %s", type(exc).__name__)
         try:
             error_data = response.json()
-            return {"success": False, "error": error_data.get("detail", f"Ошибка {response.status_code}")}
+            return {
+                "success": False,
+                "error": error_data.get("detail", f"Ошибка {response.status_code}"),
+            }
         except (ValueError, AttributeError):
-            return {"success": False, "error": f"Ошибка {response.status_code}"}
-    except Exception as e:
-        logger.error(f"Неизвестная ошибка: {e}")
-        return {"success": False, "error": str(e)}
+            code = response.status_code if response is not None else "?"
+            return {"success": False, "error": f"Ошибка сервера ({code})"}
+    except Exception as exc:
+        logger.error("Неизвестная ошибка при отправке заявки: %s", type(exc).__name__)
+        return {"success": False, "error": "Внутренняя ошибка при обработке заявки"}
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
     Обработчик входящих сообщений.
-    Проверяет похоже ли сообщение на заявку и отправляет на сервер.
+    Проверяет доступ чата, rate limit, настройки и отправляет на сервер.
     """
     if not update.message or not update.message.text:
         return
@@ -335,36 +470,55 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     # Игнорируем сообщения от самого бота
     if update.message.from_user and update.message.from_user.is_bot:
         return
-    
-    text = update.message.text
-    user = update.message.from_user
+
     chat = update.message.chat
-    
+    user = update.message.from_user
+    if not is_chat_allowed(chat.id if chat else None):
+        logger.warning("Игнорируется сообщение из неразрешённого чата chat_id=%s", getattr(chat, "id", None))
+        return
+
+    text = update.message.text
+
     # Быстрая проверка — похоже ли на заявку
     if not is_potential_task(text):
         return
-    
+
+    # Проверяем, не отключён ли парсер в настройках сервера
+    bot_settings = await asyncio.to_thread(_fetch_bot_settings)
+    if not bot_settings.get("enabled", True):
+        return
+
+    # Антифлуд по чату
+    if not _RATE_LIMITER.allow(f"chat:{chat.id}"):
+        logger.warning("Превышен лимит сообщений для chat_id=%s", chat.id)
+        return
+
     # Регистрируем группу на сервере (если ещё не отправляли).
-    # Блокирующие HTTP-вызовы выносим в поток, чтобы не блокировать event loop.
     if chat.title and chat.id:
         await asyncio.to_thread(_report_group, chat.id, chat.title)
 
     # Определяем отправителя
-    sender = user.username or user.first_name or str(user.id)
+    sender = (
+        (user.username or user.first_name or str(user.id))
+        if user is not None
+        else "unknown"
+    )
 
     # Определяем работника для автоназначения по названию группы
     assigned_username = await asyncio.to_thread(resolve_worker_username, chat.title)
 
     logger.info(
-        f"📝 Потенциальная заявка от {sender} в чате {chat.title or chat.id}"
-        + (f" → назначение: {assigned_username}" if assigned_username else "")
+        "Потенциальная заявка: chat_id=%s len=%d%s",
+        chat.id,
+        len(text),
+        f" → назначение={assigned_username}" if assigned_username else "",
     )
 
     # Отправляем на сервер для парсинга и создания
     result = await asyncio.to_thread(
         send_to_server, text, sender, assigned_username=assigned_username
     )
-    
+
     # Формируем ответ
     if result.get("success"):
         task = result.get("task", {})
@@ -373,13 +527,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         lat = task.get("lat")
         lon = task.get("lon")
         assigned_name = task.get("assigned_user_name")
-        
-        # Показываем распознанные данные
         parsed = result.get("parsed_data", {})
-        ext_id = parsed.get("external_id")
-        ext_id_info = f" (внеш. №{ext_id})" if ext_id else ""
-        
-        # Дополнение существующей заявки или создание новой
+
         if result.get("updated_existing"):
             reply = f"📝 Заявка {task_number} дополнена комментарием"
         elif lat and lon and lat != 0 and lon != 0:
@@ -394,24 +543,24 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 f"📍 Адрес: {address}\n"
                 f"⚠️ Координаты не определены"
             )
-        
-        # Добавляем информацию о назначении
+
         if assigned_name:
             reply += f"\n👷 Назначена: {assigned_name}"
-        
-        # Добавляем контактную информацию
+
         phone = parsed.get("contact_phone")
         if phone:
             reply += f"\n📞 {phone}"
     else:
         error = result.get("error", "Неизвестная ошибка")
-        # Если не удалось распознать — не отвечаем (возможно это не заявка)
         if "Не удалось распознать" in error:
-            logger.info(f"Сообщение не распознано как заявка: {text[:50]}...")
+            logger.info(
+                "Сообщение не распознано как заявка: chat_id=%s len=%d",
+                chat.id,
+                len(text),
+            )
             return
         reply = f"❌ Ошибка: {error}"
-    
-    # Отвечаем на сообщение
+
     await update.message.reply_text(reply)
 
 
@@ -425,7 +574,7 @@ def _bot_secret() -> str:
 
 
 def _public_post(path: str, payload: dict) -> requests.Response:
-    return requests.post(
+    return _HTTP_SESSION.post(
         f"{API_BASE_URL}/api/public/tasks/{path}",
         json=payload,
         headers={"X-Bot-Secret": _bot_secret()},
@@ -435,12 +584,16 @@ def _public_post(path: str, payload: dict) -> requests.Response:
 
 async def subscribe_applicant(update: Update, code: str) -> None:
     chat_id = str(update.effective_chat.id)
+    if not _RATE_LIMITER.allow(f"sub:{chat_id}"):
+        await update.message.reply_text("Слишком много запросов. Попробуйте через минуту.")
+        return
+
     try:
         response = await asyncio.to_thread(
             _public_post, "telegram/subscribe", {"code": code, "chat_id": chat_id}
         )
     except requests.exceptions.RequestException as exc:
-        logger.error(f"Подписка на заявку: сервер недоступен: {exc}")
+        logger.error("Подписка на заявку: сервер недоступен (%s)", type(exc).__name__)
         await update.message.reply_text("Сервер недоступен, попробуйте позже.")
         return
     if response.status_code == 404:
@@ -450,13 +603,21 @@ async def subscribe_applicant(update: Update, code: str) -> None:
         await update.message.reply_text("Уведомления в Telegram отключены организацией.")
         return
     if not response.ok:
-        logger.error(f"Подписка на заявку: HTTP {response.status_code}")
+        logger.error("Подписка на заявку: HTTP %s", response.status_code)
         await update.message.reply_text("Не удалось подписаться, попробуйте позже.")
         return
-    data = response.json()
+    try:
+        data = response.json()
+        number = data["number"]
+        status_label = data["status_label"]
+    except (ValueError, KeyError, TypeError):
+        logger.error("Подписка на заявку: некорректный JSON ответа сервера")
+        await update.message.reply_text("Не удалось подписаться, попробуйте позже.")
+        return
+
     text = (
-        f"Готово! Сообщу, когда изменится статус заявки {data['number']}.\n"
-        f"Сейчас: {data['status_label']}."
+        f"Готово! Сообщу, когда изменится статус заявки {number}.\n"
+        f"Сейчас: {status_label}."
     )
     if data.get("url"):
         text += f"\n{data['url']}"
@@ -466,17 +627,22 @@ async def subscribe_applicant(update: Update, code: str) -> None:
 
 async def stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Отписаться от уведомлений обо всех заявках."""
+    chat_id = str(update.effective_chat.id)
+    if not _RATE_LIMITER.allow(f"stop:{chat_id}"):
+        return
     try:
         response = await asyncio.to_thread(
             _public_post,
             "telegram/unsubscribe",
-            {"chat_id": str(update.effective_chat.id)},
+            {"chat_id": chat_id},
         )
         ok = response.ok
     except requests.exceptions.RequestException:
         ok = False
     await update.message.reply_text(
-        "Вы отписаны от уведомлений о заявках." if ok else "Не удалось отписаться, попробуйте позже."
+        "Вы отписаны от уведомлений о заявках."
+        if ok
+        else "Не удалось отписаться, попробуйте позже."
     )
 
 
@@ -493,7 +659,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         "<b>2. Свободный формат:</b>\n"
         "<code>Заявка. Клиент: Название. Адрес: Полный адрес. Задача: Описание.</code>\n\n"
         "Я автоматически распознаю заявку и отправлю на сервер.",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
 
 
@@ -516,24 +682,32 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "<b>Свободный формат:</b>\n"
         "<code>Заявка. Клиент: Магазин. Адрес: Москва, ул. Ленина 1. Задача: Ремонт.</code>\n\n"
         "💡 Парсинг выполняется на сервере.",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
 
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Обработчик команды /status - проверка связи с сервером."""
+    """Обработчик команды /status — проверка связи с сервером (только для ADMIN_USER_IDS)."""
+    user = update.effective_user
+    if not is_admin_user(user.id if user else None):
+        await update.message.reply_text("⛔ Команда /status доступна только администраторам.")
+        return
+
+    if not _RATE_LIMITER.allow(f"status:{user.id}"):
+        await update.message.reply_text("Слишком много запросов. Попробуйте позже.")
+        return
+
     try:
         response = await asyncio.to_thread(
             _api_request, "GET", "/api/dashboard/stats", timeout=5
         )
         if response is None:
-            await update.message.reply_text("❌ API token is not configured for bot")
+            await update.message.reply_text("❌ Бот не авторизован на сервере")
             return
         if response.ok:
             stats = response.json()
-            
             await update.message.reply_text(
-                f"✅ Сервер доступен ({API_BASE_URL})\n\n"
+                "✅ Сервер доступен\n\n"
                 f"📊 <b>Статистика заявок:</b>\n"
                 f"🔴 Новых: {stats.get('newTasks', 0)}\n"
                 f"🟠 В работе: {stats.get('inProgressTasks', 0)}\n"
@@ -541,33 +715,54 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 f"📋 Всего: {stats.get('totalTasks', 0)}\n\n"
                 f"👷 Работников: {stats.get('totalWorkers', 0)} "
                 f"(активных: {stats.get('activeWorkers', 0)})",
-                parse_mode="HTML"
+                parse_mode="HTML",
             )
         else:
-            await update.message.reply_text(f"⚠️ Сервер вернул ошибку: {response.status_code}")
+            await update.message.reply_text(
+                f"⚠️ Сервер вернул ошибку: HTTP {response.status_code}"
+            )
     except requests.exceptions.ConnectionError:
-        await update.message.reply_text(f"❌ Сервер недоступен ({API_BASE_URL})")
-    except Exception as e:
-        await update.message.reply_text(f"❌ Ошибка: {e}")
+        await update.message.reply_text("❌ Сервер недоступен")
+    except Exception as exc:
+        logger.error("Ошибка в /status: %s", type(exc).__name__)
+        await update.message.reply_text("❌ Не удалось получить статус сервера")
+
+
+def _install_signal_handlers() -> None:
+    def _handle_stop(signum, _frame):
+        logger.info("Получен сигнал %s — завершаем работу бота", signum)
+        _STOP_EVENT.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _handle_stop)
+        except (ValueError, OSError):
+            pass
 
 
 def main() -> None:
     """Запуск бота."""
-    if TELEGRAM_BOT_TOKEN == "YOUR_BOT_TOKEN_HERE":
+    if not TELEGRAM_BOT_TOKEN or TELEGRAM_BOT_TOKEN == "YOUR_BOT_TOKEN_HERE":
         logger.error(
             "❌ Токен бота не настроен!\n"
             "   Создайте файл .env и добавьте:\n"
             "   TELEGRAM_BOT_TOKEN=ваш_токен"
         )
         return
-    
+
+    _install_signal_handlers()
     logger.info("🚀 Запуск бота...")
-    logger.info(f"📡 API сервер: {API_BASE_URL}")
+    if not ALLOWED_CHAT_IDS:
+        logger.warning(
+            "ALLOWED_CHAT_IDS не задан — бот принимает заявки из любых чатов, где состоит"
+        )
+    if not ADMIN_USER_IDS:
+        logger.warning("ADMIN_USER_IDS не задан — команда /status отключена для всех")
 
     # Telegram недоступен (сеть, блокировка) — не падать с трассировкой и не
     # крутиться в рестартах контейнера, а ждать с нарастающей паузой.
     delay = RETRY_START_SECONDS
-    while True:
+    while not _STOP_EVENT.is_set():
         try:
             _build_application().run_polling(
                 allowed_updates=Update.ALL_TYPES,
@@ -580,7 +775,8 @@ def main() -> None:
                 type(exc).__name__,
                 delay,
             )
-            time.sleep(delay)
+            if _STOP_EVENT.wait(timeout=delay):
+                return
             delay = min(delay * 2, RETRY_MAX_SECONDS)
 
 
@@ -590,6 +786,7 @@ RETRY_MAX_SECONDS = 600
 
 def _build_application():
     """Приложение с обработчиками — заново на каждую попытку подключения."""
+
     async def _connected(app) -> None:
         logger.info("✅ Бот подключён к Telegram и готов к работе")
 
@@ -612,10 +809,9 @@ def _build_application():
             logger.warning("Conflict: другой экземпляр бота уже работает, пропускаю")
             return
         if isinstance(context.error, NetworkError):
-            # Сетевые сбои во время работы библиотека повторяет сама
             logger.warning("Telegram: сетевой сбой (%s)", type(context.error).__name__)
             return
-        logger.error(f"Ошибка: {context.error}")
+        logger.error("Необработанная ошибка бота", exc_info=context.error)
 
     application.add_error_handler(error_handler)
     return application
