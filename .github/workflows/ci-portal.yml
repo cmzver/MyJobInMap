@@ -38,7 +38,7 @@ jobs:
       - name: Audit production dependencies (high/critical)
         run: npm audit --omit=dev --audit-level=high
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Check generated API types
