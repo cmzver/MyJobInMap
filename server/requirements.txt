@@ -53,7 +53,7 @@ arq==0.26.3
 redis==5.2.1
 
 # Monitoring (Prometheus metrics)
-prometheus-fastapi-instrumentator==8.0.0
+prometheus-fastapi-instrumentator==8.1.1
 
 # Excel export
 openpyxl==3.1.5
