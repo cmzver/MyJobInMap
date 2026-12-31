@@ -37,8 +37,9 @@ jobs:
           fi
       - name: Known vulnerabilities (pip-audit)
         run: uvx pip-audit==2.10.1 -r requirements.lock --require-hashes --disable-pip --progress-spinner off
-      - name: Install and compile
+      - name: Install, compile and test
         run: |
           uv venv --python 3.11 /tmp/venv
           uv pip install --python /tmp/venv/bin/python --require-hashes -r requirements.lock
           /tmp/venv/bin/python -m py_compile bot.py
+          /tmp/venv/bin/python -m unittest discover -s tests -v
